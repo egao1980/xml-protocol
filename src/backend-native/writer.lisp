@@ -1,15 +1,5 @@
 (in-package #:xml-backend-native)
 
-(defun xml-escape (string &key attr)
-  (with-output-to-string (s)
-    (loop for c across string
-          do (case c
-               (#\& (write-string "&amp;" s))
-               (#\< (write-string "&lt;" s))
-               (#\> (write-string "&gt;" s))
-               (#\" (write-string (if attr "&quot;" "\"") s))
-               (t (write-char c s))))))
-
 (defun %write-indent (stream n)
   (dotimes (i n)
     (write-string "  " stream)))

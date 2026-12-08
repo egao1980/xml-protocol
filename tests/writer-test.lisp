@@ -24,3 +24,8 @@
                   (write-event w el)))))
     (ok (search "k=\"v\"" xml))
     (ok (search "x" xml))))
+
+(deftest xml-escape-text-and-attr
+  (ok (string= "a &amp; b &lt;c&gt; \"d\"" (xml-escape "a & b <c> \"d\"")))
+  (ok (string= "x=&quot;1&quot; &amp;" (xml-escape "x=\"1\" &" :attr t)))
+  (ok (string= "" (xml-escape ""))))
