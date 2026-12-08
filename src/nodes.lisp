@@ -200,3 +200,17 @@
                  :encoding encoding
                  :standalone standalone
                  :children children))
+
+;;; --- escaping ---------------------------------------------------------------
+
+(defun xml-escape (string &key attr)
+  "STRING with & < > as entity references; with ATTR also \" (for a
+double-quoted attribute value). Writers and prompt tags share this one."
+  (with-output-to-string (s)
+    (loop for c across string
+          do (case c
+               (#\& (write-string "&amp;" s))
+               (#\< (write-string "&lt;" s))
+               (#\> (write-string "&gt;" s))
+               (#\" (write-string (if attr "&quot;" "\"") s))
+               (t (write-char c s))))))

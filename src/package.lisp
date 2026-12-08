@@ -11,6 +11,7 @@
            #:xml-error-message
            #:xml-error-line
            #:xml-error-column
+           #:xml-escape
 
            #:*xml-backend*
            #:xml-backend
