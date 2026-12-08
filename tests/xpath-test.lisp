@@ -45,12 +45,14 @@
              (coerce (read-from-string (substitute #\d #\e text)) 'double-float)))))
 
 (defun number-matches-p (want got)
-  (and (floatp got)
-       (case want
-         (:nan (/= got got))
-         (:inf (and (= got got) (> got most-positive-double-float)))
-         (:-inf (and (= got got) (< got most-negative-double-float)))
-         (t (= want got)))))
+  ;; NaN compares trap on x86-64 unless masked
+  (stack-xml::%with-xpath-floats
+    (and (floatp got)
+         (case want
+           (:nan (/= got got))
+           (:inf (and (= got got) (> got most-positive-double-float)))
+           (:-inf (and (= got got) (< got most-negative-double-float)))
+           (t (and (= got got) (= want got)))))))
 
 (defun result-matches-p (expected got type ix)
   (destructuring-bind (kind &optional value) expected
