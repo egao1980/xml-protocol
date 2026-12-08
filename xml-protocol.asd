@@ -1,6 +1,6 @@
 (defsystem "xml-protocol"
-  :version "0.2.0"
-  :description "CLOS XML Infoset + pull events + writer; implements serdes-protocol :xml"
+  :version "0.3.0"
+  :description "CLOS XML Infoset + pull events + writer + XPath 1.0; implements serdes-protocol :xml"
   :author "egao1980"
   :license "MIT"
   :depends-on ("babel" "serdes-protocol")
@@ -13,7 +13,10 @@
                (:file "events")
                (:file "protocol")
                (:file "serdes")
-               (:file "sexp"))
+               (:file "sexp")
+               (:file "xpath-model")
+               (:file "xpath-parser")
+               (:file "xpath"))
   :in-order-to ((test-op (test-op "xml-protocol/tests"))))
 
 (defsystem "xml-protocol/tests"
@@ -25,7 +28,9 @@
                (:file "events-test")
                (:file "writer-test")
                (:file "serdes-test")
-               (:file "native-test"))
+               (:file "native-test")
+               (:file "xpath-test")
+               (:static-file "xpath-parity.sexp"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))
