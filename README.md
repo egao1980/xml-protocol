@@ -4,7 +4,7 @@ CLOS **XML Infoset** + pull events + streaming writer for [cl-stack](https://git
 
 | System | Role | OCI |
 |--------|------|-----|
-| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape` | **0.2.0** |
+| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.3.0** |
 | `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.1.2** |
 
 XSD lives in [`schema-protocol-xsd`](https://github.com/egao1980/schema-protocol-xsd). This package is well-formed syntax only.
@@ -19,6 +19,28 @@ XSD lives in [`schema-protocol-xsd`](https://github.com/egao1980/schema-protocol
 (stack-serdes:make-event-parser "<a/>" :format :xml)
 (stack-xml:xml-escape "a & \"b\"" :attr t)   ; => "a &amp; &quot;b&quot;" (prompt tags, writers)
 ```
+
+## XPath 1.0
+
+Full XPath 1.0 over the node classes: all 13 axes, the 27 core functions, namespaces, variables. No XSLT.
+
+```lisp
+(let ((doc (stack-xml:decode "<r xmlns:p='urn:p'><p:a n='1'>x</p:a><p:a n='2'>y</p:a></r>"))
+      (ns '(("p" . "urn:p"))))
+  (stack-xml:xpath-select "//p:a[@n > $min]" doc :namespaces ns :variables '(("min" . 1)))
+  ;; => (#<xml-element a>)
+  (stack-xml:xpath-value "count(//p:a)" doc :namespaces ns)   ; => 2.0d0, :number
+  (stack-xml:xpath-value "//p:a" doc :namespaces ns :as :string) ; => "x", :string
+  (stack-xml:xpath-compile "//p:a[last()]" :namespaces ns))     ; reusable
+```
+
+- `xpath-value` → `(values value type)`: node list (document order), string, double-float, or `t` / `nil`; type `:node-set` / `:string` / `:number` / `:boolean`. `:as` converts.
+- `xpath-select` → node list; `xpath-type-error` otherwise.
+- Nodes have no parent links: pass `:root doc` when the context node sits inside a tree (needed for `..`, `/`, `ancestor::`, …). Default root = the context node.
+- Adjacent text + CDATA form one text node; the result is the first piece.
+- Variables: string, real, `t` / `nil`, a node or a node list.
+- Errors (`xpath-error` < `xml-error`): `xpath-syntax-error` (position), `xpath-type-error`, `xpath-unknown-function`, `xpath-unbound-prefix` and `xpath-unbound-variable` (both with a `use-value` restart).
+- Parity: `tests/xpath-parity.sexp`, 451 cases recorded from lxml (`tests/gen-xpath-parity.py`). 438 agree; 13 follow the XPath 1.0 text where libxml2 departs (number formatting, attribute `following::`, `xmlns=""`, top-level `position()`).
 
 XXE-safe: no external subset / general entities (predefined + numeric refs only). A numeric reference must name an XML 1.0 `Char` (not `&#0;`, a surrogate, `&#xFFFE;` or past `#x10FFFF`), as lxml requires; any other, or a bad digit, signals `xml-well-formed-error`. Damaged input signals an `xml-error` subclass, never another condition.
 

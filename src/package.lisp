@@ -13,6 +13,23 @@
            #:xml-error-column
            #:xml-escape
 
+           #:xpath-error
+           #:xpath-syntax-error
+           #:xpath-type-error
+           #:xpath-unbound-variable
+           #:xpath-unbound-prefix
+           #:xpath-unknown-function
+           #:xpath-error-expression
+           #:xpath-error-position
+           #:xpath-error-name
+           #:xpath-error-prefix
+           #:xpath-expression
+           #:xpath-expression-p
+           #:xpath-expression-source
+           #:xpath-compile
+           #:xpath-select
+           #:xpath-value
+
            #:*xml-backend*
            #:xml-backend
            #:backend-encode
