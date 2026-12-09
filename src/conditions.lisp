@@ -12,6 +12,16 @@
 
 (define-condition xml-parse-error (xml-error) ())
 (define-condition xml-encode-error (xml-error) ())
+
+(define-condition xml-illegal-character-error (xml-encode-error)
+  ((character :initarg :character :reader xml-illegal-character :initform nil)
+   (position :initarg :position :reader xml-illegal-character-position :initform nil))
+  (:report (lambda (c s)
+             (format s "XML 1.0 forbids U+~4,'0X~@[ at index ~D~] (restarts: continue drops it, use-value writes a replacement)"
+                     (and (xml-illegal-character c) (char-code (xml-illegal-character c)))
+                     (xml-illegal-character-position c))))
+  (:documentation "Signalled when writing a character outside XML 1.0 Char.
+Restarts: CONTINUE drops it; USE-VALUE writes a replacement string or character."))
 (define-condition xml-well-formed-error (xml-parse-error) ())
 (define-condition xml-namespace-error (xml-parse-error) ())
 (define-condition xml-entity-error (xml-parse-error) ())
@@ -19,6 +29,9 @@
 
 (defclass xml-backend () ()
   (:documentation "Base class for xml-protocol backends."))
+
+(defvar *xml-backend* nil
+  "Current XML backend object. Defined here, before events.lisp reads it.")
 
 ;;; --- XPath 1.0 ----------------------------------------------------------------
 

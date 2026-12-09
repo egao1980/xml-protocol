@@ -101,13 +101,49 @@
     (string (nth-value 1 (split-qname node)))))
 
 (defun %attr-matches (attr name)
-  (or (string-equal (xml-qname attr) name)
-      (string-equal (xml-attribute-local-name attr) name)))
+  "Exact, case-sensitive match. NAME with a colon matches the attribute's
+qname; NAME without one matches only an unprefixed attribute."
+  (let ((prefix (xml-attribute-prefix attr)))
+    (if (find #\: name)
+        (string= (xml-qname attr) name)
+        (and (or (null prefix) (zerop (length prefix)))
+             (string= (xml-attribute-local-name attr) name)))))
 
 (defun xml-attr (element name &optional default)
+  "Value of ELEMENT's attribute NAME, or DEFAULT. Case-sensitive, exact:
+- \"id\" matches only an unprefixed id (never xml:id or ID).
+- \"xml:id\" matches by qname, prefix as written in the source.
+Use XML-ATTR-NS to match by namespace URI whatever the prefix."
   (check-type element xml-element)
+  (check-type name string)
   (let ((found (find-if (lambda (a) (%attr-matches a name))
                         (xml-element-attributes element))))
+    (if found (xml-attribute-value found) default)))
+
+(defun %attr-namespace (attr)
+  "ATTR's namespace URI. The xml prefix is bound by definition (Namespaces
+in XML 1.0, section 3), so an unresolved xml:* still has one."
+  (or (xml-attribute-namespace-uri attr)
+      (and (equal (xml-attribute-prefix attr) "xml")
+           "http://www.w3.org/XML/1998/namespace")))
+
+(defun xml-attr-ns (element namespace-uri local-name &optional default)
+  "Value of ELEMENT's attribute {NAMESPACE-URI}LOCAL-NAME, or DEFAULT,
+whatever prefix the source used. NAMESPACE-URI NIL (or \"\") means no
+namespace: only an unprefixed attribute. Case-sensitive."
+  (check-type element xml-element)
+  (check-type local-name string)
+  (let* ((want (and namespace-uri (plusp (length namespace-uri)) namespace-uri))
+         (found (find-if
+                 (lambda (a)
+                   (and (string= (xml-attribute-local-name a) local-name)
+                        (let ((uri (%attr-namespace a))
+                              (prefix (xml-attribute-prefix a)))
+                          (if want
+                              (equal uri want)
+                              (and (or (null uri) (zerop (length uri)))
+                                   (or (null prefix) (zerop (length prefix))))))))
+                 (xml-element-attributes element))))
     (if found (xml-attribute-value found) default)))
 
 (defun xml-named-p (element name)
@@ -203,14 +239,51 @@
 
 ;;; --- escaping ---------------------------------------------------------------
 
+(defun xml-char-p (char)
+  "True when CHAR matches the XML 1.0 Char production (section 2.2)."
+  (let ((code (char-code char)))
+    (or (= code #x9) (= code #xA) (= code #xD)
+        (<= #x20 code #xD7FF)
+        (<= #xE000 code #xFFFD)
+        (<= #x10000 code #x10FFFF))))
+
 (defun xml-escape (string &key attr)
-  "STRING with & < > as entity references; with ATTR also \" (for a
-double-quoted attribute value). Writers and prompt tags share this one."
+  "STRING escaped for XML 1.0 character data; with ATTR, for a double-quoted
+attribute value. Writers and prompt tags share this one.
+- & < > become entity references; with ATTR also \".
+- CR becomes &#xD; so a parser does not normalise it to LF.
+- With ATTR, TAB and LF become &#x9; / &#xA; so attribute-value
+  normalisation keeps them.
+- A character outside XML 1.0 Char signals XML-ILLEGAL-CHARACTER-ERROR.
+  Restarts: CONTINUE drops it; USE-VALUE writes the given string or
+  character (escaped) in its place."
+  (check-type string string)
   (with-output-to-string (s)
     (loop for c across string
-          do (case c
-               (#\& (write-string "&amp;" s))
-               (#\< (write-string "&lt;" s))
-               (#\> (write-string "&gt;" s))
-               (#\" (write-string (if attr "&quot;" "\"") s))
-               (t (write-char c s))))))
+          for i from 0
+          do (case (char-code c)
+               (#x26 (write-string "&amp;" s))
+               (#x3C (write-string "&lt;" s))
+               (#x3E (write-string "&gt;" s))
+               (#x22 (if attr (write-string "&quot;" s) (write-char c s)))
+               (#xD (write-string "&#xD;" s))
+               (#x9 (if attr (write-string "&#x9;" s) (write-char c s)))
+               (#xA (if attr (write-string "&#xA;" s) (write-char c s)))
+               (t
+                (if (xml-char-p c)
+                    (write-char c s)
+                    (restart-case
+                        (error 'xml-illegal-character-error
+                               :character c :position i
+                               :message (format nil "XML 1.0 forbids U+~4,'0X"
+                                                (char-code c)))
+                      (continue ()
+                        :report "Drop the character."
+                        nil)
+                      (use-value (replacement)
+                        :report "Write a replacement string or character."
+                        :interactive (lambda ()
+                                       (format *query-io* "~&Replacement: ")
+                                       (list (read-line *query-io*)))
+                        (write-string (xml-escape (string replacement) :attr attr)
+                                      s)))))))))

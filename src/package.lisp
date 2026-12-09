@@ -111,6 +111,11 @@
            #:install-serdes-xml-hooks
            #:xml-serdes-backend
            #:make-xml-serdes-backend
-           #:use-xml-serdes-backend))
+           #:use-xml-serdes-backend
+           #:xml-illegal-character-error
+           #:xml-illegal-character
+           #:xml-illegal-character-position
+           #:xml-char-p
+           #:xml-attr-ns))
 
 (in-package #:xml-protocol)
