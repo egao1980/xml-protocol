@@ -23,7 +23,9 @@
          (root (document-root-element doc)))
     (ok (string= "r" (xml-local-name root)))
     (ok (string= "urn:p" (xml-element-namespace-uri root)))
-    (ok (string= "1" (xml-attr root "a")))
+    (ok (and (null (xml-attr root "a"))
+             (string= "1" (xml-attr root "q:a"))
+             (string= "1" (xml-attr-ns root "urn:q" "a"))))
     (ok (string= "urn:q" (xml-attribute-namespace-uri
                           (find "a" (xml-element-attributes root)
                                 :key #'xml-attribute-local-name
@@ -42,8 +44,9 @@
   (xml-backend-native:use-native-backend)
   (let* ((doc (decode "<n xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:nil=\"true\"/>"))
          (el (document-root-element doc)))
-    (ok (string-equal "true" (xml-attr el "nil")))
-    (ok (string-equal "true" (xml-attr el "xsi:nil")))))
+    (ok (null (xml-attr el "nil")) "unprefixed name does not match xsi:nil")
+    (ok (string= "true" (xml-attr el "xsi:nil")))
+    (ok (string= "true" (xml-attr-ns el "http://www.w3.org/2001/XMLSchema-instance" "nil")))))
 
 (deftest mismatched-tags
   (xml-backend-native:use-native-backend)

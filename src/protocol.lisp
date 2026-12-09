@@ -1,8 +1,5 @@
 (in-package #:xml-protocol)
 
-(defvar *xml-backend* nil
-  "Current XML backend object.")
-
 (defgeneric backend-encode (backend value &key stream pretty declaration)
   (:documentation "Encode VALUE (xml-document or xml-element) to a string, or STREAM."))
 
