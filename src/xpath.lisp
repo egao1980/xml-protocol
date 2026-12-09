@@ -224,14 +224,25 @@ value = 0.DIGITS × 10^POINT."
   (let ((hit (assoc name *xp-variables* :test #'string=)))
     (if hit
         (cdr hit)
-        (restart-case
-            (error 'xpath-unbound-variable
-                   :name name
-                   :message (format nil "unbound variable $~A" name)
-                   :expression *xpath-source*)
-          (use-value (value)
-            :report "Supply a value for the variable."
-            (%import-value value))))))
+        ;; Only reachable with a hand-built AST: %run-xpath binds every
+        ;; free variable before evaluation.
+        (%supply-variable name nil))))
+
+(defun %supply-variable (name table)
+  "Signal xpath-unbound-variable once for NAME; return the imported value."
+  (%import-value
+   (%supply-binding table name 'xpath-unbound-variable
+                    (list :name name
+                          :message (format nil "unbound variable $~A" name)
+                          :expression *xpath-source*)
+                    "a value for the variable")))
+
+(defun %bind-free-variables (names table)
+  "Push a binding onto *xp-variables* for each of NAMES not bound yet,
+signalling xpath-unbound-variable once per name before evaluation."
+  (dolist (name names)
+    (unless (assoc name *xp-variables* :test #'string=)
+      (push (cons name (%supply-variable name table)) *xp-variables*))))
 
 ;;; --- core function library (XPath 1.0 §4) ------------------------------------
 
@@ -439,10 +450,24 @@ value = 0.DIGITS × 10^POINT."
 
 ;;; --- public API ---------------------------------------------------------------
 
-(defstruct (xpath-expression (:constructor %make-xpath-expression (source ast namespaces)))
+(defstruct (xpath-expression (:constructor %make-xpath-expression
+                                 (source ast namespaces
+                                  &aux (variables (%ast-variables ast)))))
   (source "" :type string :read-only t)
   (ast nil :read-only t)
-  (namespaces nil :read-only t))
+  (namespaces nil :read-only t)
+  (variables nil :read-only t))
+
+(defun %ast-variables (ast)
+  "Variable names referenced in AST, first-use order, no duplicates."
+  (let ((out '()))
+    (labels ((walk (x)
+               (when (consp x)
+                 (if (and (eq (car x) :var) (stringp (second x)))
+                     (pushnew (second x) out :test #'string=)
+                     (loop for tail on x do (walk (car tail)))))))
+      (walk ast))
+    (nreverse out)))
 
 (defmethod print-object ((x xpath-expression) stream)
   (print-unreadable-object (x stream :type t)
@@ -460,10 +485,13 @@ value = 0.DIGITS × 10^POINT."
 (defun xpath-compile (expression &key namespaces)
   "Compile an XPath 1.0 EXPRESSION string. NAMESPACES is an alist (or hash
 table) of prefix → URI for prefixed names. Signals xpath-syntax-error,
-xpath-unbound-prefix (restart use-value) or xpath-unknown-function."
+xpath-unbound-prefix (once per prefix; restarts use-value, and store-value
+when NAMESPACES is an EQUAL hash table) or xpath-unknown-function."
   (check-type expression string)
-  (let ((ns (%normalize-namespaces namespaces)))
-    (%make-xpath-expression expression (%xpath-parse expression ns) ns)))
+  (let ((*xp-namespace-table* namespaces))
+    (multiple-value-bind (ast ns)
+        (%xpath-parse expression (%normalize-namespaces namespaces))
+      (%make-xpath-expression expression ast ns))))
 
 (defun %ensure-expression (expression namespaces)
   (if (xpath-expression-p expression)
@@ -499,6 +527,7 @@ xpath-unbound-prefix (restart use-value) or xpath-unknown-function."
                                      (%normalize-namespaces variables)
                                      variables)
                   collect (cons (%name-string k) (%import-value v)))))
+      (%bind-free-variables (xpath-expression-variables x) variables)
       (%with-xpath-floats
         (let ((v (%eval (xpath-expression-ast x) node 1 1)))
           (ecase as

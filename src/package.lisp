@@ -26,6 +26,7 @@
            #:xpath-expression
            #:xpath-expression-p
            #:xpath-expression-source
+           #:xpath-expression-variables
            #:xpath-compile
            #:xpath-select
            #:xpath-value
