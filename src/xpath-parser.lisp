@@ -173,6 +173,31 @@
 
 (defvar *xp-tokens*)
 (defvar *xp-namespaces*)
+(defvar *xp-namespace-table* nil "Caller's namespaces argument (store-value target).")
+
+(defun %storable-table-p (table)
+  (and (hash-table-p table)
+       (member (hash-table-test table) '(equal equalp))))
+
+(defun %supply-binding (table name condition initargs what)
+  "Signal CONDITION (INITARGS) for unbound NAME; return the supplied value.
+Restarts: use-value (this run only); store-value (also (setf gethash) NAME
+in TABLE, offered when TABLE is an EQUAL / EQUALP hash table)."
+  (restart-case (apply #'error condition initargs)
+    (use-value (value)
+      :report (lambda (s) (format s "Supply ~A." what))
+      :interactive (lambda () (list (%read-restart-value what)))
+      value)
+    (store-value (value)
+      :test (lambda (c) (declare (ignore c)) (%storable-table-p table))
+      :report (lambda (s) (format s "Supply ~A and store it in the caller's table." what))
+      :interactive (lambda () (list (%read-restart-value what)))
+      (setf (gethash name table) value))))
+
+(defun %read-restart-value (what)
+  (format *query-io* "~&Enter ~A (evaluated): " what)
+  (finish-output *query-io*)
+  (eval (read *query-io*)))
 
 (defun %tok () (first *xp-tokens*))
 (defun %tok-type () (first (%tok)))
@@ -192,14 +217,16 @@
      (let ((hit (assoc prefix *xp-namespaces* :test #'string=)))
        (if hit
            (cdr hit)
-           (restart-case
-               (error 'xpath-unbound-prefix
-                      :prefix prefix
-                      :message (format nil "unbound namespace prefix ~S" prefix)
-                      :expression *xpath-source*)
-             (use-value (uri)
-               :report "Supply a namespace URI for the prefix."
-               uri)))))))
+           ;; Signal once per prefix: the supplied URI is bound for the rest
+           ;; of the compile.
+           (let ((uri (%supply-binding *xp-namespace-table* prefix
+                                       'xpath-unbound-prefix
+                                       (list :prefix prefix
+                                             :message (format nil "unbound namespace prefix ~S" prefix)
+                                             :expression *xpath-source*)
+                                       "a namespace URI for the prefix")))
+             (push (cons prefix uri) *xp-namespaces*)
+             uri))))))
 
 (defun %parse-expr () (%parse-binary 0))
 
@@ -335,4 +362,4 @@
     (let ((ast (%parse-expr)))
       (when *xp-tokens*
         (%xpath-syntax (%tok-pos) "unexpected trailing token"))
-      ast)))
+      (values ast *xp-namespaces*))))

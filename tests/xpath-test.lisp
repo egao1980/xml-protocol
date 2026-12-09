@@ -172,3 +172,82 @@
                                     (ok (string= "s" (xpath-error-name c)))
                                     (use-value "x!" c))))
                    (xpath-value "$s" doc))))))
+
+;;; #20: one signal per unbound name per evaluation / compile.
+
+(defun count-supplied (condition-type value thunk &key (restart 'use-value))
+  "Call THUNK answering CONDITION-TYPE with RESTART VALUE. → (values result calls)."
+  (let ((calls 0))
+    (values (handler-bind ((xpath-error
+                             (lambda (c)
+                               (when (typep c condition-type)
+                                 (incf calls)
+                                 (funcall restart value c)))))
+              (funcall thunk))
+            calls)))
+
+(deftest xpath-unbound-variable-once
+  (let ((doc (sample-doc)))
+    ;; $n is read once per context node (2 a elements + several predicates).
+    (dolist (expr '("count(//a[@n = $n])" "//a[@n = $n] | //a[@n > $n]"
+                    "string(//a[@n = $n][$n - 1])" "concat($s, $n, $s)"))
+      (let ((bound (xpath-value expr doc :variables '(("n" . 2) ("s" . "x")))))
+        (let ((names '()))
+          (multiple-value-bind (got calls)
+              (count-supplied 'xpath-unbound-variable nil
+                              (lambda ()
+                                (handler-bind ((xpath-unbound-variable
+                                                 (lambda (c)
+                                                   (push (xpath-error-name c) names)
+                                                   (use-value (if (string= "n" (xpath-error-name c)) 2 "x") c))))
+                                  (xpath-value expr doc))))
+            (declare (ignore calls))
+            (ok (equal bound got) expr)
+            (ok (= (length names) (length (remove-duplicates names :test #'string=)))
+                (format nil "~A: one signal per name ~S" expr names))))))
+    ;; Bound variables are never signalled.
+    (multiple-value-bind (v calls)
+        (count-supplied 'xpath-unbound-variable 0
+                        (lambda () (xpath-value "count(//a[@n = $n])" doc :variables '(("n" . 1)))))
+      (ok (= 1 v))
+      (ok (= 0 calls)))
+    ;; Compiled expressions know their free variables.
+    (ok (equal '("n" "s") (xpath-expression-variables
+                           (xpath-compile "//a[@n = $n][$s or $n]"))))))
+
+(deftest xpath-unbound-variable-store-value
+  (let ((doc (sample-doc))
+        (table (make-hash-table :test 'equal)))
+    (multiple-value-bind (v calls)
+        (count-supplied 'xpath-unbound-variable 2
+                        (lambda () (xpath-value "count(//a[@n = $n])" doc :variables table))
+                        :restart 'store-value)
+      (ok (= 1 v))
+      (ok (= 1 calls))
+      (ok (eql 2 (gethash "n" table))))
+    ;; Stored: the next run needs no handler.
+    (ok (= 1 (xpath-value "count(//a[@n = $n])" doc :variables table)))
+    ;; No store-value without a mutable EQUAL table.
+    (ok (handler-case (xpath-value "$n" doc :variables '(("m" . 1)))
+          (xpath-unbound-variable (c) (null (find-restart 'store-value c)))))
+    (ok (handler-case (xpath-value "$n" doc :variables (make-hash-table))
+          (xpath-unbound-variable (c) (null (find-restart 'store-value c)))))))
+
+(deftest xpath-unbound-prefix-once
+  (let ((doc (sample-doc)))
+    (multiple-value-bind (v calls)
+        (count-supplied 'xpath-unbound-prefix "urn:p"
+                        (lambda () (xpath-value "count(//z:b | //z:b/self::z:b | //r/z:b)" doc)))
+      (ok (= 1 v))
+      (ok (= 1 calls)))
+    (ok (= 1 (xpath-value "count(//z:b | //z:b/self::z:b | //r/z:b)" doc
+                          :namespaces '(("z" . "urn:p")))))
+    (let ((table (make-hash-table :test 'equal)))
+      (multiple-value-bind (v calls)
+          (count-supplied 'xpath-unbound-prefix "urn:p"
+                          (lambda () (xpath-value "count(//z:b|//z:b)" doc :namespaces table))
+                          :restart 'store-value)
+        (ok (= 1 v))
+        (ok (= 1 calls))
+        (ok (equal "urn:p" (gethash "z" table))))
+      (ok (= 1 (xpath-value "count(//z:b)" doc :namespaces table))))))

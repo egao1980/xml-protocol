@@ -39,7 +39,8 @@ Full XPath 1.0 over the node classes: all 13 axes, the 27 core functions, namesp
 - Nodes have no parent links: pass `:root doc` when the context node sits inside a tree (needed for `..`, `/`, `ancestor::`, …). Default root = the context node.
 - Adjacent text + CDATA form one text node; the result is the first piece.
 - Variables: string, real, `t` / `nil`, a node or a node list.
-- Errors (`xpath-error` < `xml-error`): `xpath-syntax-error` (position), `xpath-type-error`, `xpath-unknown-function`, `xpath-unbound-prefix` and `xpath-unbound-variable` (both with a `use-value` restart).
+- Errors (`xpath-error` < `xml-error`): `xpath-syntax-error` (position), `xpath-type-error`, `xpath-unknown-function`, `xpath-unbound-prefix` and `xpath-unbound-variable`.
+- Unbound names signal once per name: prefixes at compile, variables before evaluation starts (`xpath-expression-variables` lists them). Restarts: `use-value` binds the value for that whole compile / evaluation; `store-value` also writes it into the caller's `:namespaces` / `:variables` table (offered when that is an `equal` / `equalp` hash table).
 - Parity: `tests/xpath-parity.sexp`, 451 cases recorded from lxml (`tests/gen-xpath-parity.py`). 438 agree; 13 follow the XPath 1.0 text where libxml2 departs (number formatting, attribute `following::`, `xmlns=""`, top-level `position()`).
 
 XXE-safe: no external subset / general entities (predefined + numeric refs only). A numeric reference must name an XML 1.0 `Char` (not `&#0;`, a surrogate, `&#xFFFE;` or past `#x10FFFF`), as lxml requires; any other, or a bad digit, signals `xml-well-formed-error`. Damaged input signals an `xml-error` subclass, never another condition.
