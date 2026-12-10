@@ -4,8 +4,10 @@ CLOS **XML Infoset** + pull events + streaming writer for [cl-stack](https://git
 
 | System | Role | OCI |
 |--------|------|-----|
-| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.4.1** |
-| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.1.2** |
+| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.4.2** |
+| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.1.3** |
+
+Tested on SBCL, CCL, ECL and ABCL (CI legs). On ABCL (`char-code-limit` #x10000) a character reference past #xFFFF decodes to its UTF-16 surrogate pair.
 
 XSD lives in [`schema-protocol-xsd`](https://github.com/egao1980/schema-protocol-xsd). This package is well-formed syntax only.
 
