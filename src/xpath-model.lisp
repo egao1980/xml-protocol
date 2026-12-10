@@ -13,12 +13,21 @@
   "IEEE semantics: Infinity / NaN instead of float traps."
   #+sbcl `(sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact)
             ,@body)
-  #-sbcl `(progn ,@body))
+  ;; ECL: no with-float-traps-masked; save the trap bits, disable all, restore.
+  #+ecl (let ((bits (gensym "BITS")))
+          `(let ((,bits (ext:trap-fpe 'cl:last t)))
+             (unwind-protect (progn (ext:trap-fpe t nil) ,@body)
+               (ext:trap-fpe ,bits t))))
+  #-(or sbcl ecl) `(progn ,@body))
 
+;;; Named infinities: ECL's compiler folds (/ 1d0 0d0) at compile time and the
+;;; trap aborts COMPILE-FILE.
 (defvar +xp-inf+ #+sbcl sb-ext:double-float-positive-infinity
-  #-sbcl (%with-xpath-floats (/ 1d0 0d0)))
+  #+ecl ext:double-float-positive-infinity
+  #-(or sbcl ecl) (%with-xpath-floats (/ 1d0 0d0)))
 (defvar +xp-ninf+ #+sbcl sb-ext:double-float-negative-infinity
-  #-sbcl (%with-xpath-floats (/ -1d0 0d0)))
+  #+ecl ext:double-float-negative-infinity
+  #-(or sbcl ecl) (%with-xpath-floats (/ -1d0 0d0)))
 (defvar +xp-nan+ (%with-xpath-floats (- +xp-inf+ +xp-inf+)))
 
 (declaim (inline %nan-p %inf-p))

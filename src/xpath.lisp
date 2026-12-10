@@ -154,7 +154,12 @@ value = 0.DIGITS × 10^POINT."
 (defun %xp-mod (a b)
   (cond ((or (%nan-p a) (%nan-p b) (%inf-p a) (zerop b)) +xp-nan+)
         ((%inf-p b) a)
-        (t (rem a b))))
+        ;; Exact remainder (IEEE fmod is exact): ECL's REM on doubles is off by
+        ;; an ulp (10 mod 3 -> 1.0000000000000004). Zero keeps A's sign.
+        (t (let ((r (rem (rational a) (rational b))))
+             (if (zerop r)
+                 (float-sign (float a 1d0) 0d0)
+                 (float r 1d0))))))
 
 ;;; --- evaluation ---------------------------------------------------------------
 
