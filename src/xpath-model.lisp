@@ -42,7 +42,11 @@
 (defvar +xp-nan+ (%with-xpath-floats (- +xp-inf+ +xp-inf+)))
 
 (declaim (inline %nan-p %inf-p))
-(defun %nan-p (x) (/= x x))
+;;; CCL x86-64 compares NaN wrong ((= nan nan) => T, (< nan 1) => T): test bits.
+(defun %nan-p (x)
+  #+ccl (and (floatp x) (ccl::nan-or-infinity-p x)
+             (not (eql x +xp-inf+)) (not (eql x +xp-ninf+)))
+  #-ccl (/= x x))
 (defun %inf-p (x) (and (not (%nan-p x)) (> (abs x) most-positive-double-float)))
 
 (defstruct (xpath-index (:conc-name %ix-))
