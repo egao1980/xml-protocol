@@ -62,7 +62,12 @@
    signals XML-WELL-FORMED-ERROR, as lxml raises XMLSyntaxError; it used to
    be a TYPE-ERROR from CODE-CHAR."
   (xml-backend-native:use-native-backend)
-  (ok (string= (format nil "a~c~c~cb" (code-char #xE9) (code-char #x10FFFF) #\Tab)
+  ;; ABCL (char-code-limit #x10000): #x10FFFF is the surrogate pair.
+  (ok (string= (format nil "a~c~a~cb" (code-char #xE9)
+                       (if (< #x10FFFF char-code-limit)
+                           (string (code-char #x10FFFF))
+                           (coerce (list (code-char #xDBFF) (code-char #xDFFF)) 'string))
+                       #\Tab)
                (apply #'concatenate 'string
                       (mapcar #'xml-text-data
                               (remove-if-not #'xml-text-p

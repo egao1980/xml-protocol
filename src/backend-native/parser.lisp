@@ -99,11 +99,20 @@
   "CODE is a Char of XML 1.0 (production [2]): #x9, #xA, #xD, #x20-#xD7FF,
    #xE000-#xFFFD or #x10000-#x10FFFF; never a surrogate, #xFFFE, #xFFFF or
    past #x10FFFF."
-  (and (< code char-code-limit)
-       (or (= code #x9) (= code #xA) (= code #xD)
-           (<= #x20 code #xD7FF)
-           (<= #xE000 code #xFFFD)
-           (<= #x10000 code #x10FFFF))))
+  (or (= code #x9) (= code #xA) (= code #xD)
+      (<= #x20 code #xD7FF)
+      (<= #xE000 code #xFFFD)
+      (<= #x10000 code #x10FFFF)))
+
+(defun %code-string (code)
+  "String for the XML Char CODE. Where char-code-limit is #x10000 (ABCL:
+   UTF-16 strings), a code past #xFFFF becomes its surrogate pair."
+  (if (< code char-code-limit)
+      (string (code-char code))
+      (let ((v (- code #x10000)))
+        (coerce (list (code-char (+ #xD800 (ash v -10)))
+                      (code-char (+ #xDC00 (logand v #x3FF))))
+                'string))))
 
 (defun %read-char-reference (parser)
   "After &#: the code of the character reference [0-9]+; or x[0-9a-fA-F]+;
@@ -125,14 +134,14 @@
                (%next parser)
                (incf digits)
                ;; Capped, so a long run of digits never makes a bignum.
-               (setf code (min char-code-limit (+ (* code radix) d)))))
+               (setf code (min #x110000 (+ (* code radix) d)))))
     (unless (eql (%next parser) #\;)
       (%fail parser 'xml-well-formed-error "unterminated character reference"))
     (when (zerop digits)
       (%fail parser 'xml-well-formed-error "bad character reference: no digits"))
     (unless (%xml-char-code-p code)
       (%fail parser 'xml-well-formed-error
-             (if (>= code char-code-limit)
+             (if (> code #x10FFFF)
                  "character reference out of range (past #x10FFFF)"
                  (format nil "character reference #x~x is not an XML character" code))))
     code))
@@ -143,7 +152,7 @@
   (if (eql (%peek parser) #\#)
       (progn
         (%next parser)
-        (string (code-char (%read-char-reference parser))))
+        (%code-string (%read-char-reference parser)))
       (let ((name-chars '()))
         (loop for c = (%peek parser)
               until (or (eq c :eof) (char= c #\;))

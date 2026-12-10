@@ -18,20 +18,35 @@
           `(let ((,bits (ext:trap-fpe 'cl:last t)))
              (unwind-protect (progn (ext:trap-fpe t nil) ,@body)
                (ext:trap-fpe ,bits t))))
-  #-(or sbcl ecl) `(progn ,@body))
+  ;; CCL: traps on x86-64 (arm64 has none); save the FPU mode, mask, restore.
+  #+ccl (let ((mode (gensym "MODE")))
+          `(let ((,mode (ccl:get-fpu-mode)))
+             (unwind-protect
+                  (progn (ccl:set-fpu-mode :overflow nil :invalid nil
+                                           :division-by-zero nil :inexact nil)
+                         ,@body)
+               (apply #'ccl:set-fpu-mode ,mode))))
+  ;; ABCL: JVM doubles never trap.
+  #-(or sbcl ecl ccl) `(progn ,@body))
 
 ;;; Named infinities: ECL's compiler folds (/ 1d0 0d0) at compile time and the
-;;; trap aborts COMPILE-FILE.
+;;; trap aborts COMPILE-FILE. CCL and ABCL name them too.
 (defvar +xp-inf+ #+sbcl sb-ext:double-float-positive-infinity
-  #+ecl ext:double-float-positive-infinity
-  #-(or sbcl ecl) (%with-xpath-floats (/ 1d0 0d0)))
+  #+(or ecl abcl) ext:double-float-positive-infinity
+  #+ccl ccl::double-float-positive-infinity
+  #-(or sbcl ecl abcl ccl) (%with-xpath-floats (/ 1d0 0d0)))
 (defvar +xp-ninf+ #+sbcl sb-ext:double-float-negative-infinity
-  #+ecl ext:double-float-negative-infinity
-  #-(or sbcl ecl) (%with-xpath-floats (/ -1d0 0d0)))
+  #+(or ecl abcl) ext:double-float-negative-infinity
+  #+ccl ccl::double-float-negative-infinity
+  #-(or sbcl ecl abcl ccl) (%with-xpath-floats (/ -1d0 0d0)))
 (defvar +xp-nan+ (%with-xpath-floats (- +xp-inf+ +xp-inf+)))
 
 (declaim (inline %nan-p %inf-p))
-(defun %nan-p (x) (/= x x))
+;;; CCL x86-64 compares NaN wrong ((= nan nan) => T, (< nan 1) => T): test bits.
+(defun %nan-p (x)
+  #+ccl (and (floatp x) (ccl::nan-or-infinity-p x)
+             (not (eql x +xp-inf+)) (not (eql x +xp-ninf+)))
+  #-ccl (/= x x))
 (defun %inf-p (x) (and (not (%nan-p x)) (> (abs x) most-positive-double-float)))
 
 (defstruct (xpath-index (:conc-name %ix-))
