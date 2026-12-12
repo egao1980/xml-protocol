@@ -4,8 +4,8 @@ CLOS **XML Infoset** + pull events + streaming writer for [cl-stack](https://git
 
 | System | Role | OCI |
 |--------|------|-----|
-| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.4.2** |
-| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.1.4** |
+| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.5.0** |
+| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.2.0** |
 
 Tested on SBCL, CCL, ECL and ABCL (CI legs). On ABCL (`char-code-limit` #x10000) a character reference past #xFFFF decodes to its UTF-16 surrogate pair.
 
@@ -21,6 +21,12 @@ XSD lives in [`schema-protocol-xsd`](https://github.com/egao1980/schema-protocol
 (stack-serdes:make-event-parser "<a/>" :format :xml)
 (stack-xml:xml-escape "a & \"b\"" :attr t)   ; => "a &amp; &quot;b&quot;" (prompt tags, writers)
 ```
+
+## Limits (untrusted input)
+
+- `decode` takes `:max-depth` and `:max-string-length`; so does `serdes:make-event-parser`. Past either: `xml-limit-error`.
+- Depth defaults to `*default-max-depth*` (512). Deep nesting is an `xml-limit-error`, never control-stack exhaustion. Bind it to `nil` to lift the limit. (0.5.0)
+- Strings read in linear time: a 1 MB text node or attribute value parses in milliseconds. (backend 0.1.4)
 
 ## Attributes and escaping
 

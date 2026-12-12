@@ -618,13 +618,14 @@
        (values s (lambda () (close s)))))))
 
 (defun make-native-parser (source &key max-depth max-string-length backend)
+  "A pull parser on SOURCE. MAX-DEPTH NIL means *DEFAULT-MAX-DEPTH*."
   (multiple-value-bind (in close) (%open-source source)
     (let ((p (make-instance 'native-event-parser
                             :backend backend
                             :source source
                             :in in
                             :close close
-                            :max-depth max-depth
+                            :max-depth (or max-depth *default-max-depth*)
                             :max-string-length max-string-length)))
       (%init-ns p)
       p)))
