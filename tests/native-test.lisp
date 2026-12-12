@@ -128,3 +128,61 @@
                                                                :max-string-length 2)))
     (ok (signals (loop (unless (serdes-protocol:parse-next-event parser) (return)))
                  'xml-limit-error))))
+
+(defun %big (n &optional (unit "a"))
+  (with-output-to-string (s)
+    (dotimes (i n) (write-string unit s))))
+
+(defun %seconds (thunk)
+  (let ((start (get-internal-real-time)))
+    (values (funcall thunk)
+            (/ (- (get-internal-real-time) start)
+               internal-time-units-per-second))))
+
+(deftest-parametrize long-strings-read-in-linear-time
+    ((kind xml data)
+     (:text (format nil "<r>~A</r>" (%big 262144)) (%big 262144))
+      (:attribute (format nil "<r d=\"~A\"/>" (%big 262144)) (%big 262144))
+      (:entities (format nil "<r>~A</r>" (%big 65536 "&amp;")) (%big 65536 "&"))
+      (:attribute-entities (format nil "<r d='~A'/>" (%big 65536 "&lt;")) (%big 65536 "<"))
+      (:comment (format nil "<r><!--~A--></r>" (%big 262144)) (%big 262144))
+      (:cdata (format nil "<r><![CDATA[~A]]></r>" (%big 262144)) (%big 262144))
+      (:pi (format nil "<r><?p ~A?></r>" (%big 262144)) (%big 262144))
+      (:name (format nil "<~A/>" (%big 262144)) (%big 262144)))
+  "xml-protocol#3: a 256 KB string decodes in well under a second; the
+quadratic reader took tens of seconds."
+  (xml-backend-native:use-native-backend)
+  (multiple-value-bind (doc seconds) (%seconds (lambda () (decode xml)))
+    (let* ((root (document-root-element doc))
+           (kid (first (xml-element-children root))))
+      (ok (< seconds 5) (format nil "~A took ~,2F s" kind seconds))
+      (ok (string= data
+                   (ecase kind
+                     ((:text :entities) (xml-text-data kid))
+                     ((:attribute :attribute-entities) (xml-attr root "d"))
+                     (:comment (xml-comment-data kid))
+                     (:cdata (xml-cdata-data kid))
+                     (:pi (xml-pi-data kid))
+                     (:name (xml-local-name root))))))))
+
+(deftest-parametrize string-limit-boundary
+    ((xml limit ok-p)
+     ("<a>abcd</a>" 4 t)
+      ("<a>abcde</a>" 4 nil)
+      ("<a x='abcd'/>" 4 t)
+      ("<a x='abcde'/>" 4 nil)
+      ("<a>ab&amp;c</a>" 4 t)
+      ("<a>ab&amp;cd</a>" 4 nil)
+      ("<a x='&lt;bcd'/>" 4 t)
+      ("<a x='&lt;bcde'/>" 4 nil)
+      ("<a><!--abcd--></a>" 4 t)
+      ("<a><!--abcde--></a>" 4 nil)
+      ("<abcd/>" 4 t)
+      ("<abcde/>" 4 nil))
+  (xml-backend-native:use-native-backend)
+  (let ((parser (serdes-protocol:make-event-parser xml :format :xml
+                                                       :max-string-length limit)))
+    (flet ((drain () (loop (unless (serdes-protocol:parse-next-event parser) (return)))))
+      (if ok-p
+          (ok (null (drain)) xml)
+          (ok (signals (drain) 'xml-limit-error) xml)))))
