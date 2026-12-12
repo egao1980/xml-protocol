@@ -65,21 +65,40 @@
       (%fail parser 'xml-limit-error
              (format nil "string longer than max-string-length ~A" max)))))
 
+(defun %make-acc ()
+  "An empty string accumulator: adjustable, with a fill pointer, so reading
+   a string of n characters is O(n) and its length is known at once."
+  (make-array 64 :element-type 'character :adjustable t :fill-pointer 0))
+
+(defun %acc-push (parser acc c)
+  "Append character C to ACC, after the max-string-length check."
+  (%check-len parser (1+ (fill-pointer acc)))
+  (vector-push-extend c acc (max 64 (fill-pointer acc))))
+
+(defun %acc-append (parser acc string)
+  "Append STRING to ACC, after the max-string-length check."
+  (%check-len parser (+ (fill-pointer acc) (length string)))
+  (loop for c across string
+        do (vector-push-extend c acc (max 64 (fill-pointer acc)))))
+
+(defun %acc-string (acc)
+  "ACC's characters as a fresh simple string."
+  (subseq acc 0))
+
 (defun %read-name (parser)
   (unless (%name-start-p (%peek parser))
     (%fail parser 'xml-well-formed-error "expected name"))
-  (let ((chars '()))
+  (let ((acc (%make-acc)))
     (loop for c = (%peek parser)
           while (%name-char-p c)
-          do (%check-len parser (1+ (length chars)))
-             (push (%next parser) chars))
-    (coerce (nreverse chars) 'string)))
+          do (%acc-push parser acc (%next parser)))
+    (%acc-string acc)))
 
 (defun %read-quoted (parser)
   (let ((q (%next parser)))
     (unless (or (eql q #\") (eql q #\'))
       (%fail parser 'xml-well-formed-error "expected quoted value"))
-    (let ((chars '()))
+    (let ((acc (%make-acc)))
       (loop for c = (%peek parser)
             do (when (eq c :eof)
                  (%fail parser 'xml-well-formed-error "unterminated quoted value"))
@@ -87,13 +106,9 @@
                  (%next parser)
                  (return))
                (if (char= c #\&)
-                   (let ((ent (%read-entity parser)))
-                     (%check-len parser (+ (length chars) (length ent)))
-                     (setf chars (nconc (nreverse (coerce ent 'list)) chars)))
-                   (progn
-                     (%check-len parser (1+ (length chars)))
-                     (push (%next parser) chars))))
-      (coerce (nreverse chars) 'string))))
+                   (%acc-append parser acc (%read-entity parser))
+                   (%acc-push parser acc (%next parser))))
+      (%acc-string acc))))
 
 (defun %xml-char-code-p (code)
   "CODE is a Char of XML 1.0 (production [2]): #x9, #xA, #xD, #x20-#xD7FF,
@@ -262,7 +277,7 @@
 
 (defun %read-until (parser lit)
   (let ((n (length lit))
-        (chars '()))
+        (acc (%make-acc)))
     (loop
       (when (%eof-p parser)
         (%fail parser 'xml-well-formed-error (format nil "unterminated ~S" lit)))
@@ -276,12 +291,11 @@
                     (return))
                    (t (push (%next parser) taken))))
         (if ok
-            (return (coerce (nreverse chars) 'string))
+            (return (%acc-string acc))
             (progn
               (dolist (c taken)
                 (%unread-char parser c))
-              (%check-len parser (1+ (length chars)))
-              (push (%next parser) chars)))))))
+              (%acc-push parser acc (%next parser))))))))
 
 (defun %scan-internal-dtd (parser)
   (loop
@@ -441,17 +455,13 @@
                          :prefix prefix :local-name local :namespace-uri uri))))))
 
 (defun %read-text (parser)
-  (let ((chars '()))
+  (let ((acc (%make-acc)))
     (loop for c = (%peek parser)
           until (or (eq c :eof) (char= c #\<))
           do (if (char= c #\&)
-                 (let ((ent (%read-entity parser)))
-                   (%check-len parser (+ (length chars) (length ent)))
-                   (setf chars (nconc (nreverse (coerce ent 'list)) chars)))
-                 (progn
-                   (%check-len parser (1+ (length chars)))
-                   (push (%next parser) chars))))
-    (make-instance 'xml-text :data (coerce (nreverse chars) 'string))))
+                 (%acc-append parser acc (%read-entity parser))
+                 (%acc-push parser acc (%next parser))))
+    (make-instance 'xml-text :data (%acc-string acc))))
 
 (defun %match (parser string)
   (loop for ch across string
