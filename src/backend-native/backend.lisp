@@ -15,8 +15,11 @@
       (with-output-to-string (s)
         (write-xml value s :pretty pretty :declaration declaration))))
 
-(defmethod backend-decode ((backend native-backend) source &key)
-  (let ((parser (make-native-parser source :backend (serdes-protocol:find-backend :xml nil))))
+(defmethod backend-decode ((backend native-backend) source &key max-depth max-string-length)
+  (let ((parser (make-native-parser source
+                                    :backend (serdes-protocol:find-backend :xml nil)
+                                    :max-depth max-depth
+                                    :max-string-length max-string-length)))
     (unwind-protect
          (parse-document-from parser)
       (funcall (%close parser)))))

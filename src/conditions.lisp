@@ -33,6 +33,10 @@ Restarts: CONTINUE drops it; USE-VALUE writes a replacement string or character.
 (defvar *xml-backend* nil
   "Current XML backend object. Defined here, before events.lisp reads it.")
 
+(defvar *default-max-depth* 512
+  "Element depth limit when a parser gets no :max-depth (or NIL). Deeper
+   input signals XML-LIMIT-ERROR. Bind to NIL to lift the limit.")
+
 ;;; --- XPath 1.0 ----------------------------------------------------------------
 
 (define-condition xpath-error (xml-error)

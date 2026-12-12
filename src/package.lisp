@@ -116,6 +116,7 @@
            #:xml-illegal-character
            #:xml-illegal-character-position
            #:xml-char-p
-           #:xml-attr-ns))
+           #:xml-attr-ns
+           #:*default-max-depth*))
 
 (in-package #:xml-protocol)

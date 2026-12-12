@@ -3,8 +3,10 @@
 (defgeneric backend-encode (backend value &key stream pretty declaration)
   (:documentation "Encode VALUE (xml-document or xml-element) to a string, or STREAM."))
 
-(defgeneric backend-decode (backend source &key)
-  (:documentation "Decode SOURCE (string, octets, stream, pathname) to xml-document."))
+(defgeneric backend-decode (backend source &key max-depth max-string-length)
+  (:documentation "Decode SOURCE (string, octets, stream, pathname) to xml-document.
+   MAX-DEPTH (NIL: *DEFAULT-MAX-DEPTH*) and MAX-STRING-LENGTH (NIL: none)
+   bound the input; past them the backend signals XML-LIMIT-ERROR."))
 
 (defun encode (value &key stream (pretty t) (declaration t))
   "Encode VALUE via *XML-BACKEND*. Returns a string unless STREAM is given."
@@ -12,18 +14,21 @@
     (error 'xml-encode-error :message "*xml-backend* is unbound — load xml-backend-native"))
   (backend-encode *xml-backend* value :stream stream :pretty pretty :declaration declaration))
 
-(defun decode (source &key)
-  "Decode SOURCE via *XML-BACKEND* → xml-document."
+(defun decode (source &key max-depth max-string-length)
+  "Decode SOURCE via *XML-BACKEND* → xml-document. MAX-DEPTH defaults to
+   *DEFAULT-MAX-DEPTH*; MAX-STRING-LENGTH to no limit. Past either:
+   XML-LIMIT-ERROR."
   (unless *xml-backend*
     (error 'xml-parse-error :message "*xml-backend* is unbound — load xml-backend-native"))
-  (backend-decode *xml-backend* source))
+  (backend-decode *xml-backend* source
+                  :max-depth max-depth :max-string-length max-string-length))
 
 (defun encode-to-octets (value &key (pretty t) (declaration t))
   (babel:string-to-octets (encode value :pretty pretty :declaration declaration)
                           :encoding :utf-8))
 
-(defun decode-octets (octets &key)
-  (decode octets))
+(defun decode-octets (octets &key max-depth max-string-length)
+  (decode octets :max-depth max-depth :max-string-length max-string-length))
 
 (defun install-http-xml-hooks ()
   "If http-protocol is loaded, bind application/xml serdes. No-op when absent."

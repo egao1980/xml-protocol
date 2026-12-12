@@ -186,3 +186,38 @@ quadratic reader took tens of seconds."
       (if ok-p
           (ok (null (drain)) xml)
           (ok (signals (drain) 'xml-limit-error) xml)))))
+
+(defun %nested (depth)
+  (with-output-to-string (s)
+    (dotimes (i depth) (write-string "<g>" s))
+    (dotimes (i depth) (write-string "</g>" s))))
+
+(deftest-parametrize default-depth-limit
+    ((depth ok-p)
+     (512 t)
+     (513 nil)
+     (200000 nil))
+  ;; xml-protocol#5: deep nesting signals xml-limit-error, never a
+  ;; storage-condition from control-stack exhaustion.
+  (xml-backend-native:use-native-backend)
+  (ok (= 512 *default-max-depth*))
+  (let ((xml (%nested depth)))
+    (if ok-p
+        (ok (xml-element-p (document-root-element (decode xml))))
+        (ok (signals (decode xml) 'xml-limit-error)))))
+
+(deftest decode-limit-keys
+  (xml-backend-native:use-native-backend)
+  (ok (signals (decode (%nested 4) :max-depth 3) 'xml-limit-error))
+  (ok (decode (%nested 3) :max-depth 3))
+  (ok (decode (%nested 600) :max-depth 600))
+  (ok (signals (decode "<a>abcde</a>" :max-string-length 4) 'xml-limit-error))
+  (ok (signals (decode-octets (babel:string-to-octets (%nested 4)) :max-depth 3)
+               'xml-limit-error))
+  (let ((*default-max-depth* 3))
+    (ok (signals (decode (%nested 4)) 'xml-limit-error))
+    (ok (signals (loop with p = (serdes-protocol:make-event-parser (%nested 4) :format :xml)
+                       while (serdes-protocol:parse-next-event p))
+                 'xml-limit-error)))
+  (let ((*default-max-depth* nil))
+    (ok (decode (%nested 1000)))))
