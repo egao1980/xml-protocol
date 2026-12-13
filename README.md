@@ -4,8 +4,8 @@ CLOS **XML Infoset** + pull events + streaming writer for [cl-stack](https://git
 
 | System | Role | OCI |
 |--------|------|-----|
-| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.6.0** |
-| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.3.0** |
+| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.6.1** |
+| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.4.0** |
 
 Tested on SBCL, CCL, ECL and ABCL (CI legs). On ABCL (`char-code-limit` #x10000) a character reference past #xFFFF decodes to its UTF-16 surrogate pair.
 
@@ -30,7 +30,9 @@ XSD lives in [`schema-protocol-xsd`](https://github.com/egao1980/schema-protocol
 
 ## Input encoding
 
-- Octets and pathnames decode as strict UTF-8 (through `encoding-protocol`). Bad UTF-8 signals `xml-encoding-error` (< `xml-parse-error`): `xml-encoding-error-offset` is the first bad octet, line / column count the text before it. (0.6.0)
+- Octets and pathnames pick their encoding from the byte order mark or the XML declaration (XML 1.0 §4.3.3, Appendix F): UTF-8 (default), UTF-16 / UTF-32 (LE or BE, BOM or `<?` pattern), or any ASCII-compatible charset `encoding-protocol` knows (`ISO-8859-1`, `windows-1252`, `Shift_JIS` …). (backend 0.4.0)
+- An unknown declared encoding, or one that contradicts the BOM (UTF-8 BOM with `encoding="ISO-8859-1"`, UTF-16 BOM with `encoding="UTF-8"`), signals `xml-encoding-error`. Restarts: `use-value` (an encoding name to decode with); for a contradiction also `continue` (trust the BOM). Reference: `tests/encoding-parity.sexp` from expat, libxml2 and the JDK parser (`tests/gen-encoding-parity.py`); where they disagree the test follows the spec. (backend 0.4.0)
+- UTF-8 is strict (through `encoding-protocol`). Bad UTF-8 signals `xml-encoding-error` (< `xml-parse-error`): `xml-encoding-error-offset` is the first bad octet, line / column count the text before it. (0.6.0)
 - One leading byte-order mark (`EF BB BF`, or `U+FEFF` in a string or stream) is skipped. (0.6.0)
 
 ## Attributes and escaping
