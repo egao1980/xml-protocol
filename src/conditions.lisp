@@ -35,8 +35,12 @@ Restarts: CONTINUE drops it; USE-VALUE writes a replacement string or character.
                      (xml-encoding-error-offset c)
                      (xml-error-line c)
                      (xml-error-column c))))
-  (:documentation "Input octets are not well-formed UTF-8. OFFSET is the index of
-the first bad octet; LINE and COLUMN count the text decoded before it."))
+  (:documentation "Input octets cannot be decoded: bad UTF-8 (OFFSET is the index of the
+first bad octet; LINE and COLUMN count the text decoded before it), bad octets
+for another encoding, an unknown declared encoding, or a declared encoding that
+contradicts the byte order mark (XML 1.0 4.3.3). The last two offer USE-VALUE
+(an encoding name to decode with); a contradiction also offers CONTINUE (trust
+the byte order mark)."))
 
 (defclass xml-backend () ()
   (:documentation "Base class for xml-protocol backends."))

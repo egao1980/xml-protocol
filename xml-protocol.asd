@@ -1,5 +1,5 @@
 (defsystem "xml-protocol"
-  :version "0.6.0"
+  :version "0.6.1"
   :description "CLOS XML Infoset + pull events + writer + XPath 1.0; implements serdes-protocol :xml"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -30,7 +30,8 @@
                (:file "serdes-test")
                (:file "native-test")
                (:file "xpath-test")
-               (:static-file "xpath-parity.sexp"))
+               (:static-file "xpath-parity.sexp")
+               (:static-file "encoding-parity.sexp"))
   :perform (test-op (o c)
              (unless (symbol-call :rove :run c)
                (error "tests failed for ~A" (component-name c)))))

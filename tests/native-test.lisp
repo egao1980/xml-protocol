@@ -279,3 +279,89 @@ quadratic reader took tens of seconds."
                              :if-exists :supersede)
       (write-sequence (%octets "<a>" '(#xFE) "</a>") out))
     (ok (signals (decode bad) 'xml-encoding-error))))
+
+;;; xml-protocol#2: octet input encodings (BOM, XML declaration, Appendix F).
+;;; tests/encoding-parity.sexp is made by tests/gen-encoding-parity.py from
+;;; expat, libxml2 and the JDK parser.
+
+(defun read-encoding-fixture ()
+  (with-open-file (in (asdf:system-relative-pathname "xml-protocol" "tests/encoding-parity.sexp")
+                      :external-format :utf-8)
+    (let ((*read-eval* nil)) (read in))))
+
+(defun %root-text-or-error (octets)
+  "The root's text for OCTETS, :ERROR for an XML-ENCODING-ERROR, or the
+   other condition."
+  (handler-case (xml-element-text (document-root-element (decode-octets octets)))
+    (xml-encoding-error () :error)
+    (error (e) e)))
+
+(deftest encoding-reference-parity
+  (xml-backend-native:use-native-backend)
+  (let ((cases (read-encoding-fixture))
+        (agree (list 0 0 0)))
+    (dolist (case cases)
+      (destructuring-bind (name octets expected &rest references) case
+        (let ((got (%root-text-or-error (coerce octets '(vector (unsigned-byte 8))))))
+          (ok (equal expected got) (format nil "~A: ~S, got ~S" name expected got))
+          (loop for ref in references for i from 0
+                when (equal ref got) do (incf (nth i agree))))))
+    (format t "~&;; encoding parity (~D cases): expat ~D, libxml2 ~D, JDK ~D agree~%"
+            (length cases) (first agree) (second agree) (third agree))))
+
+(defun %utf-16le (string &key (bom t))
+  (coerce (append (and bom (list #xFF #xFE))
+                  (loop for c across string
+                        for code = (char-code c)
+                        collect (ldb (byte 8 0) code)
+                        collect (ldb (byte 8 8) code)))
+          '(vector (unsigned-byte 8))))
+
+(deftest declared-encoding-reported
+  (xml-backend-native:use-native-backend)
+  (ok (string= "ISO-8859-1"
+               (xml-document-encoding
+                (decode-octets (%octets "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a/>")))))
+  (ok (string= "UTF-16"
+               (xml-document-encoding
+                (decode-octets (%utf-16le "<?xml version=\"1.0\" encoding=\"UTF-16\"?><a/>"))))))
+
+(deftest encoding-conflict-restarts
+  (xml-backend-native:use-native-backend)
+  (let ((octets (%octets '(#xEF #xBB #xBF)
+                         "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a>é</a>")))
+    (ok (signals (decode-octets octets) 'xml-encoding-error))
+    ;; CONTINUE: trust the byte order mark.
+    (ok (string= "é"
+                 (xml-element-text
+                  (document-root-element
+                   (handler-bind ((xml-encoding-error #'continue))
+                     (decode-octets octets))))))
+    ;; USE-VALUE: decode with the encoding given.
+    (ok (string= "Ã©"
+                 (xml-element-text
+                  (document-root-element
+                   (handler-bind ((xml-encoding-error
+                                    (lambda (c) (declare (ignore c)) (use-value "ISO-8859-1"))))
+                     (decode-octets octets))))))))
+
+(deftest unknown-encoding-restart
+  (xml-backend-native:use-native-backend)
+  (let ((octets (%octets "<?xml version=\"1.0\" encoding=\"x-no-such\"?><a>é</a>")))
+    (let ((c (handler-case (progn (decode-octets octets) nil) (error (e) e))))
+      (ok (typep c 'xml-encoding-error))
+      (ok (search "x-no-such" (princ-to-string c))))
+    (ok (string= "é"
+                 (xml-element-text
+                  (document-root-element
+                   (handler-bind ((xml-encoding-error
+                                    (lambda (c) (declare (ignore c)) (use-value :utf-8))))
+                     (decode-octets octets))))))))
+
+(deftest pathname-source-utf-16
+  (xml-backend-native:use-native-backend)
+  (uiop:with-temporary-file (:pathname path :type "xml")
+    (with-open-file (out path :direction :output :element-type '(unsigned-byte 8)
+                              :if-exists :supersede)
+      (write-sequence (%utf-16le "<?xml version=\"1.0\" encoding=\"UTF-16\"?><a>é€</a>") out))
+    (ok (string= "é€" (xml-element-text (document-root-element (decode path)))))))

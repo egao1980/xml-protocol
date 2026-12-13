@@ -1,0 +1,142 @@
+"""Freeze reference results for octet input encodings as tests/encoding-parity.sexp.
+
+    uv run --with lxml python tests/gen-encoding-parity.py   (needs java on PATH)
+
+Each case is a document given as octets (BOM, XML declaration, XML 1.0
+Appendix F). References: expat (xml.etree.ElementTree), libxml2 (lxml) and the JDK's
+parser (Xerces, tests/EncodingRef.java).
+A case records the root's text, or :error when the parser refuses the
+input. EXPECT holds the spec value (XML 1.0 §4.3.3, Appendix F) where it is
+set by hand; the test expects it and counts agreement with each reference.
+"""
+import os
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+import pyexpat
+from lxml import etree
+
+def lisp_string(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+UTF8_BOM = b"\xef\xbb\xbf"
+BE_BOM = b"\xfe\xff"
+LE_BOM = b"\xff\xfe"
+
+
+def decl(enc):
+    return '<?xml version="1.0" encoding="%s"?>' % enc
+
+
+TEXT = "é€"          # e-acute, euro sign
+JA = "日本"           # Nihon
+
+CASES = [
+    # name, octets, spec expectation (None = text "TEXT"-like from body)
+    ("utf8-no-bom-no-decl", ("<a>%s</a>" % TEXT).encode("utf-8")),
+    ("utf8-bom-no-decl", UTF8_BOM + ("<a>%s</a>" % TEXT).encode("utf-8")),
+    ("utf8-bom-decl-utf8", UTF8_BOM + (decl("UTF-8") + "<a>%s</a>" % TEXT).encode("utf-8")),
+    ("utf8-decl-lowercase", (decl("utf-8") + "<a>%s</a>" % TEXT).encode("utf-8")),
+    ("utf16le-bom-no-decl", LE_BOM + ("<a>%s</a>" % TEXT).encode("utf-16-le")),
+    ("utf16be-bom-no-decl", BE_BOM + ("<a>%s</a>" % TEXT).encode("utf-16-be")),
+    ("utf16le-bom-decl-utf16", LE_BOM + (decl("UTF-16") + "<a>%s</a>" % TEXT).encode("utf-16-le")),
+    ("utf16be-bom-decl-utf16", BE_BOM + (decl("UTF-16") + "<a>%s</a>" % TEXT).encode("utf-16-be")),
+    ("utf16le-bom-astral", LE_BOM + ("<a>\U0001d11e</a>").encode("utf-16-le")),
+    ("latin1-decl", (decl("ISO-8859-1") + "<a>éü</a>").encode("latin-1")),
+    ("windows1252-decl", (decl("windows-1252") + "<a>%s</a>" % TEXT).encode("cp1252")),
+    ("shift-jis-decl", (decl("Shift_JIS") + "<a>%s</a>" % JA).encode("shift_jis")),
+    ("ascii-decl", (decl("US-ASCII") + "<a>abc</a>").encode("ascii")),
+    # Conflicts: §4.3.3 — an entity presented in an encoding other than the
+    # one its declaration names is a fatal error.
+    ("conflict-utf8-bom-decl-latin1", UTF8_BOM + (decl("ISO-8859-1") + "<a>%s</a>" % TEXT).encode("utf-8")),
+    ("conflict-utf8-bom-decl-utf16", UTF8_BOM + (decl("UTF-16") + "<a>x</a>").encode("utf-8")),
+    ("conflict-utf16le-bom-decl-utf8", LE_BOM + (decl("UTF-8") + "<a>x</a>").encode("utf-16-le")),
+    ("conflict-utf16be-bom-decl-latin1", BE_BOM + (decl("ISO-8859-1") + "<a>x</a>").encode("utf-16-be")),
+    ("conflict-no-bom-decl-utf16", (decl("UTF-16") + "<a>x</a>").encode("utf-8")),
+    ("unknown-encoding-decl", (decl("x-no-such-charset") + "<a>x</a>").encode("utf-8")),
+    ("latin1-bytes-decl-utf8", (decl("UTF-8") + "<a>é</a>").encode("latin-1")),
+]
+
+# Spec value where a reference departs from XML 1.0 (hand-set, explained).
+EXPECT = {
+    # Python's expat build has no Shift_JIS decoder; libxml2 (iconv) has one.
+    "shift-jis-decl": lisp_string(JA),
+    # §4.3.3: a UTF-8 entity (BOM) declaring ISO-8859-1 is a fatal error.
+    # expat, libxml2 and the JDK all let the BOM win and ignore the declaration.
+    "conflict-utf8-bom-decl-latin1": ":error",
+    # §4.3.3 again; libxml2 again lets the BOM win.
+    "conflict-utf16le-bom-decl-utf8": ":error",
+    "conflict-utf16be-bom-decl-latin1": ":error",
+    "conflict-utf8-bom-decl-utf16": ":error",
+    # 8-bit octets cannot be UTF-16 (F.1: "<?xm" means an ASCII-compatible
+    # encoding); expat and libxml2 both refuse or differ, the spec says error.
+    "conflict-no-bom-decl-utf16": ":error",
+}
+
+
+def run(parse, octets):
+    try:
+        return ("text", parse(octets))
+    except Exception as e:  # noqa: BLE001 — any refusal counts as :error
+        return ("error", type(e).__name__)
+
+
+def expat_text(octets):
+    return ET.fromstring(octets).text
+
+
+def lxml_text(octets):
+    return etree.fromstring(octets).text
+
+
+def lisp_value(r):
+    return ":error" if r[0] == "error" else lisp_string(r[1] or "")
+
+
+def java_results(cases):
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "EncodingRef.java")
+    stdin = "".join(octets.hex() + "\n" for _, octets in cases)
+    out = subprocess.run(["java", src], input=stdin, capture_output=True,
+                         text=True, check=True).stdout.splitlines()
+    res = []
+    for line in out:
+        kind, _, val = line.partition(" ")
+        res.append(("text", bytes.fromhex(val).decode("utf-8")) if kind == "T"
+                   else ("error", val))
+    return res
+
+
+def java_version():
+    out = subprocess.run(["java", "-version"], capture_output=True, text=True).stderr
+    return out.splitlines()[0].split('"')[1]
+
+
+def main(out):
+    lines = [
+        ";;; Generated by tests/gen-encoding-parity.py (%s, lxml %s, libxml2 %s, JDK %s). Do not edit."
+        % (pyexpat.EXPAT_VERSION, etree.__version__,
+           ".".join(map(str, etree.LIBXML_VERSION)), java_version()),
+        ";;; (name octets expected expat libxml2 jdk): octets as a list of bytes;",
+        ";;; expected is the root's text, or :error.",
+        "(",
+    ]
+    for (name, octets), jr in zip(CASES, java_results(CASES)):
+        e = lisp_value(run(expat_text, octets))
+        l = lisp_value(run(lxml_text, octets))
+        j = lisp_value(jr)
+        expected = EXPECT.get(name)
+        if expected is None:
+            if len({e, l, j}) != 1:
+                sys.exit("references disagree on %s (%s / %s / %s): set EXPECT" % (name, e, l, j))
+            expected = e
+        lines.append(" (%s (%s)\n  %s %s %s %s)" % (
+            lisp_string(name), " ".join(str(b) for b in octets), expected, e, l, j))
+    lines.append(")")
+    with open(out, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+if __name__ == "__main__":
+    import os
+    main(os.path.join(os.path.dirname(os.path.abspath(__file__)), "encoding-parity.sexp"))

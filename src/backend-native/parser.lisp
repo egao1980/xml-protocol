@@ -638,6 +638,120 @@
     (read-char stream))
   stream)
 
+(defun %octets-start-with (octets prefix)
+  (let ((n (length prefix)))
+    (and (>= (length octets) n)
+         (every #'= prefix (subseq octets 0 n)))))
+
+(defun %sniff-encoding (octets)
+  "XML 1.0 Appendix F.1 on the first octets: (values FAMILY BOM-LENGTH).
+   FAMILY is :UTF-8 (UTF-8 BOM), :UTF-16LE, :UTF-16BE, :UTF-32LE, :UTF-32BE
+   (their BOM, or \"<\" / \"<?\" in that encoding), or :ASCII: an
+   ASCII-compatible encoding the XML declaration names (UTF-8 when none)."
+  (loop for (prefix family bom) in
+        '((#(#xEF #xBB #xBF) :utf-8 3)
+          (#(#x00 #x00 #xFE #xFF) :utf-32be 4)
+          (#(#xFF #xFE #x00 #x00) :utf-32le 4)
+          (#(#xFE #xFF) :utf-16be 2)
+          (#(#xFF #xFE) :utf-16le 2)
+          (#(#x00 #x00 #x00 #x3C) :utf-32be 0)
+          (#(#x3C #x00 #x00 #x00) :utf-32le 0)
+          (#(#x00 #x3C #x00 #x3F) :utf-16be 0)
+          (#(#x3C #x00 #x3F #x00) :utf-16le 0))
+        when (%octets-start-with octets prefix)
+          do (return (values family bom))
+        finally (return (values :ascii 0))))
+
+(defun %declared-encoding (prefix)
+  "The encoding name in the XML declaration that starts string PREFIX, or NIL."
+  (when (and (>= (length prefix) 6)
+             (string= "<?xml" prefix :end2 5)
+             (member (char prefix 5) '(#\Space #\Tab #\Return #\Newline)))
+    (let* ((end (or (search "?>" prefix) (length prefix)))
+           (key (search "encoding" prefix :end2 end))
+           (eq (and key (position #\= prefix :start (+ key 8) :end end)))
+           (open (and eq (position-if (lambda (c) (member c '(#\" #\')))
+                                      prefix :start eq :end end)))
+           (close (and open (position (char prefix open) prefix
+                                      :start (1+ open) :end end))))
+      (and close (subseq prefix (1+ open) close)))))
+
+(defun %declaration-prefix (octets family bom)
+  "The first characters of OCTETS after the BOM, enough to hold an XML
+   declaration, decoded by FAMILY (ASCII-compatible: one octet per character)."
+  (let* ((unit (case family ((:utf-16le :utf-16be) 2) ((:utf-32le :utf-32be) 4) (t 1)))
+         (end (min (length octets) (+ bom (* unit 256))))
+         (end (- end (mod (- end bom) unit))))
+    (if (= unit 1)
+        (map 'string #'code-char (subseq octets bom end))
+        (handler-case (encoding-protocol:decode-octets (subseq octets bom end)
+                                                       :encoding family)
+          (encoding-protocol:encoding-error () "")))))
+
+(defun %encoding-matches-family-p (encoding family)
+  "True when declared ENCODING (canonical keyword) may name an entity whose
+   octets show FAMILY (XML 1.0 §4.3.3)."
+  (let ((wide '(:utf-16 :utf-16le :utf-16be :utf-32 :utf-32le :utf-32be :ucs-2)))
+    (case family
+      (:utf-8 (eq encoding :utf-8))
+      ((:utf-16le :utf-16be) (member encoding (list :utf-16 family)))
+      ((:utf-32le :utf-32be) (member encoding (list :utf-32 family)))
+      (t (not (member encoding wide))))))
+
+(defun %find-encoding (name)
+  "Canonical keyword for encoding NAME (string or keyword), or NIL."
+  (handler-case (values (encoding-protocol:find-encoding name))
+    (encoding-protocol:encoding-error () nil)))
+
+(defun %choose-encoding (family declared)
+  "The encoding to decode with: FAMILY from the BOM / first octets and the
+   DECLARED name (or NIL). An unknown name or one that contradicts FAMILY
+   signals XML-ENCODING-ERROR. Restarts: USE-VALUE decodes with another
+   encoding; CONTINUE (contradiction only) trusts FAMILY."
+  (let ((default (if (eq family :ascii) :utf-8 family)))
+    (if (null declared)
+        default
+        (let ((encoding (%find-encoding declared)))
+          (cond
+            ((null encoding)
+             (restart-case
+                 (error 'xml-encoding-error
+                        :message (format nil "unknown encoding ~S" declared))
+               (use-value (value)
+                 :report "Decode with another encoding"
+                 (%choose-encoding :ascii (string value)))))
+            ((%encoding-matches-family-p encoding family)
+             (if (member family '(:ascii :utf-8)) encoding family))
+            (t
+             (restart-case
+                 (error 'xml-encoding-error
+                        :message (format nil "declared encoding ~S contradicts the ~A ~A"
+                                         declared family
+                                         (if (eq family :ascii) "octets" "input")))
+               (continue ()
+                 :report (lambda (s) (format s "Decode as ~A" default))
+                 default)
+               (use-value (value)
+                 :report "Decode with another encoding"
+                 (or (%find-encoding value)
+                     (%choose-encoding :ascii (string value)))))))))))
+
+(defun %decode-octets (octets)
+  "OCTETS as a string: encoding from the BOM and XML declaration (XML 1.0
+   §4.3.3, Appendix F). The BOM stays for UTF-8 (the reader skips U+FEFF) so
+   error offsets count every octet."
+  (multiple-value-bind (family bom) (%sniff-encoding octets)
+    (let ((encoding (%choose-encoding
+                     family (%declared-encoding (%declaration-prefix octets family bom)))))
+      (if (eq encoding :utf-8)
+          (%decode-utf-8 octets)
+          (handler-case (encoding-protocol:decode-octets
+                         (subseq octets bom)
+                         :encoding encoding :strict t)
+            (encoding-protocol:encoding-error ()
+              (error 'xml-encoding-error
+                     :message (format nil "invalid ~A input" encoding))))))))
+
 (defun %open-source (source)
   (flet ((from-string (string)
            (let ((s (make-string-input-stream string)))
@@ -645,8 +759,8 @@
     (etypecase source
       (stream (values (%skip-byte-order-mark source) (constantly nil)))
       (string (from-string source))
-      (pathname (from-string (%decode-utf-8 (%read-file-octets source))))
-      ((vector (unsigned-byte 8)) (from-string (%decode-utf-8 source))))))
+      (pathname (from-string (%decode-octets (%read-file-octets source))))
+      ((vector (unsigned-byte 8)) (from-string (%decode-octets source))))))
 
 (defun make-native-parser (source &key max-depth max-string-length backend)
   "A pull parser on SOURCE. MAX-DEPTH NIL means *DEFAULT-MAX-DEPTH*."
