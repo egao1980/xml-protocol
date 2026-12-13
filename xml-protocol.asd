@@ -1,9 +1,9 @@
 (defsystem "xml-protocol"
-  :version "0.5.0"
+  :version "0.6.0"
   :description "CLOS XML Infoset + pull events + writer + XPath 1.0; implements serdes-protocol :xml"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ("babel" "serdes-protocol")
+  :depends-on ((:version "encoding-protocol" "0.11.1") "serdes-protocol")
   :properties (:cl-repo (:ci (:with ("xml-backend-native"))))
   :serial t
   :pathname "src"
@@ -20,7 +20,7 @@
   :in-order-to ((test-op (test-op "xml-protocol/tests"))))
 
 (defsystem "xml-protocol/tests"
-  :depends-on ("xml-protocol" "xml-backend-native" "serdes-protocol" "rove")
+  :depends-on ("xml-protocol" "xml-backend-native" "encoding-protocol" "serdes-protocol" "rove")
   :pathname "tests"
   :serial t
   :components ((:file "package")

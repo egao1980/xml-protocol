@@ -117,6 +117,8 @@
            #:xml-illegal-character-position
            #:xml-char-p
            #:xml-attr-ns
-           #:*default-max-depth*))
+           #:*default-max-depth*
+           #:xml-encoding-error
+           #:xml-encoding-error-offset))
 
 (in-package #:xml-protocol)

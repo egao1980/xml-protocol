@@ -603,19 +603,50 @@
     (t
      (values :characters (%read-text parser)))))
 
+(defun %utf-8-error-offset (octets)
+  "Index of the first octet in OCTETS that does not start a well-formed UTF-8
+   sequence, or NIL when all of them do."
+  (let ((n (length octets)) (i 0))
+    (loop while (< i n)
+          do (let ((len (encoding-protocol:utf-8-sequence-length octets i n)))
+               (when (zerop len) (return-from %utf-8-error-offset i))
+               (incf i len)))
+    nil))
+
+(defun %decode-utf-8 (octets)
+  "OCTETS as a string (strict UTF-8). Bad UTF-8 signals XML-ENCODING-ERROR
+   with the octet offset and the line / column of the text before it."
+  (handler-case (encoding-protocol:decode-utf-8-strict octets)
+    (encoding-protocol:encoding-decode-error ()
+      (let* ((offset (or (%utf-8-error-offset octets) (length octets)))
+             (before (encoding-protocol:decode-utf-8-strict octets :end offset))
+             (nl (position #\Newline before :from-end t)))
+        (error 'xml-encoding-error
+               :message "invalid UTF-8"
+               :offset offset
+               :line (1+ (count #\Newline before))
+               :column (if nl (- (length before) nl 1) (length before)))))))
+
+(defun %read-file-octets (pathname)
+  (with-open-file (in pathname :element-type '(unsigned-byte 8))
+    (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
+      (subseq octets 0 (read-sequence octets in)))))
+
+(defun %skip-byte-order-mark (stream)
+  "Consume one leading U+FEFF from STREAM (XML 1.0 §4.3.3, F.1)."
+  (when (eql (peek-char nil stream nil nil) (code-char #xFEFF))
+    (read-char stream))
+  stream)
+
 (defun %open-source (source)
-  (etypecase source
-    (stream (values source (constantly nil)))
-    (string
-     (let ((s (make-string-input-stream source)))
-       (values s (lambda () (close s)))))
-    (pathname
-     (let ((s (open source :direction :input :external-format :utf-8)))
-       (values s (lambda () (close s)))))
-    ((vector (unsigned-byte 8))
-     (let ((s (make-string-input-stream
-               (babel:octets-to-string source :encoding :utf-8))))
-       (values s (lambda () (close s)))))))
+  (flet ((from-string (string)
+           (let ((s (make-string-input-stream string)))
+             (values (%skip-byte-order-mark s) (lambda () (close s))))))
+    (etypecase source
+      (stream (values (%skip-byte-order-mark source) (constantly nil)))
+      (string (from-string source))
+      (pathname (from-string (%decode-utf-8 (%read-file-octets source))))
+      ((vector (unsigned-byte 8)) (from-string (%decode-utf-8 source))))))
 
 (defun make-native-parser (source &key max-depth max-string-length backend)
   "A pull parser on SOURCE. MAX-DEPTH NIL means *DEFAULT-MAX-DEPTH*."
