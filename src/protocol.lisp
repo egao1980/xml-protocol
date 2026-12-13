@@ -24,8 +24,9 @@
                   :max-depth max-depth :max-string-length max-string-length))
 
 (defun encode-to-octets (value &key (pretty t) (declaration t))
-  (babel:string-to-octets (encode value :pretty pretty :declaration declaration)
-                          :encoding :utf-8))
+  (encoding-protocol:encode-to-octets
+   (encode value :pretty pretty :declaration declaration)
+   :encoding :utf-8))
 
 (defun decode-octets (octets &key max-depth max-string-length)
   (decode octets :max-depth max-depth :max-string-length max-string-length))

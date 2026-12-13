@@ -4,8 +4,8 @@ CLOS **XML Infoset** + pull events + streaming writer for [cl-stack](https://git
 
 | System | Role | OCI |
 |--------|------|-----|
-| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.5.0** |
-| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.2.0** |
+| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.6.0** |
+| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.3.0** |
 
 Tested on SBCL, CCL, ECL and ABCL (CI legs). On ABCL (`char-code-limit` #x10000) a character reference past #xFFFF decodes to its UTF-16 surrogate pair.
 
@@ -27,6 +27,11 @@ XSD lives in [`schema-protocol-xsd`](https://github.com/egao1980/schema-protocol
 - `decode` takes `:max-depth` and `:max-string-length`; so does `serdes:make-event-parser`. Past either: `xml-limit-error`.
 - Depth defaults to `*default-max-depth*` (512). Deep nesting is an `xml-limit-error`, never control-stack exhaustion. Bind it to `nil` to lift the limit. (0.5.0)
 - Strings read in linear time: a 1 MB text node or attribute value parses in milliseconds. (backend 0.1.4)
+
+## Input encoding
+
+- Octets and pathnames decode as strict UTF-8 (through `encoding-protocol`). Bad UTF-8 signals `xml-encoding-error` (< `xml-parse-error`): `xml-encoding-error-offset` is the first bad octet, line / column count the text before it. (0.6.0)
+- One leading byte-order mark (`EF BB BF`, or `U+FEFF` in a string or stream) is skipped. (0.6.0)
 
 ## Attributes and escaping
 

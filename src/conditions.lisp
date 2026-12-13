@@ -27,6 +27,17 @@ Restarts: CONTINUE drops it; USE-VALUE writes a replacement string or character.
 (define-condition xml-entity-error (xml-parse-error) ())
 (define-condition xml-limit-error (xml-parse-error) ())
 
+(define-condition xml-encoding-error (xml-parse-error)
+  ((offset :initarg :offset :reader xml-encoding-error-offset :initform nil))
+  (:report (lambda (c s)
+             (format s "XML error~@[: ~A~]~@[ at octet ~D~]~@[ (line ~A~]~@[, column ~A)~]"
+                     (xml-error-message c)
+                     (xml-encoding-error-offset c)
+                     (xml-error-line c)
+                     (xml-error-column c))))
+  (:documentation "Input octets are not well-formed UTF-8. OFFSET is the index of
+the first bad octet; LINE and COLUMN count the text decoded before it."))
+
 (defclass xml-backend () ()
   (:documentation "Base class for xml-protocol backends."))
 

@@ -212,7 +212,7 @@ quadratic reader took tens of seconds."
   (ok (decode (%nested 3) :max-depth 3))
   (ok (decode (%nested 600) :max-depth 600))
   (ok (signals (decode "<a>abcde</a>" :max-string-length 4) 'xml-limit-error))
-  (ok (signals (decode-octets (babel:string-to-octets (%nested 4)) :max-depth 3)
+  (ok (signals (decode-octets (encoding-protocol:encode-to-octets (%nested 4)) :max-depth 3)
                'xml-limit-error))
   (let ((*default-max-depth* 3))
     (ok (signals (decode (%nested 4)) 'xml-limit-error))
@@ -221,3 +221,61 @@ quadratic reader took tens of seconds."
                  'xml-limit-error)))
   (let ((*default-max-depth* nil))
     (ok (decode (%nested 1000)))))
+
+(defun %octets (&rest parts)
+  "Concatenate PARTS (strings as UTF-8, octet lists as is) into an octet vector."
+  (coerce (loop for p in parts
+                append (if (stringp p)
+                           (coerce (encoding-protocol:encode-to-octets p) 'list)
+                           p))
+          '(vector (unsigned-byte 8))))
+
+(deftest-parametrize invalid-utf-8-is-xml-parse-error
+    ((octets offset line)
+     ;; xml-protocol#7: bad UTF-8 signals xml-encoding-error (< xml-parse-error)
+     ;; with the octet offset, never the decoder's own condition.
+     ((%octets "<a>" '(#xFF) "</a>") 3 1)
+     ((%octets "<a>" '(#xC0 #xAF) "</a>") 3 1)
+     ((%octets "<a>" (list 10) "x" '(#xED #xA0 #x80) "</a>") 5 2)
+     ((%octets "<a>é" '(#xE2 #x82)) 5 1)
+     ((%octets '(#xEF #xBB #xBF) "<a>" '(#x80) "</a>") 6 1))
+  (xml-backend-native:use-native-backend)
+  (let ((c (handler-case (progn (decode-octets octets) nil)
+             (error (e) e))))
+    (ok (typep c 'xml-encoding-error))
+    (ok (typep c 'xml-parse-error))
+    (ok (eql offset (and c (xml-encoding-error-offset c))))
+    (ok (eql line (and c (xml-error-line c))))
+    (ok (search "invalid UTF-8" (princ-to-string c)))))
+
+(deftest byte-order-mark-skipped
+  ;; xml-protocol#7: one leading BOM (EF BB BF, or U+FEFF in text) is skipped.
+  (xml-backend-native:use-native-backend)
+  (let ((bom (string (code-char #xFEFF))))
+    (ok (string= "a" (xml-local-name
+                      (document-root-element
+                       (decode-octets (%octets '(#xEF #xBB #xBF)
+                                               "<?xml version=\"1.0\"?><a/>"))))))
+    (ok (string= "a" (xml-local-name
+                      (document-root-element
+                       (decode (concatenate 'string bom "<?xml version=\"1.0\"?><a/>"))))))
+    (ok (string= "a" (xml-local-name
+                      (document-root-element
+                       (with-input-from-string (s (concatenate 'string bom "<a/>"))
+                         (decode s))))))
+    ;; Only one: a second BOM is not markup.
+    (ok (signals (decode-octets (%octets '(#xEF #xBB #xBF #xEF #xBB #xBF) "<a/>"))
+                 'xml-parse-error))))
+
+(deftest pathname-source-decodes-octets
+  (xml-backend-native:use-native-backend)
+  (uiop:with-temporary-file (:pathname good :type "xml")
+    (with-open-file (out good :direction :output :element-type '(unsigned-byte 8)
+                              :if-exists :supersede)
+      (write-sequence (%octets '(#xEF #xBB #xBF) "<a>é</a>") out))
+    (ok (string= "é" (xml-element-text (document-root-element (decode good))))))
+  (uiop:with-temporary-file (:pathname bad :type "xml")
+    (with-open-file (out bad :direction :output :element-type '(unsigned-byte 8)
+                             :if-exists :supersede)
+      (write-sequence (%octets "<a>" '(#xFE) "</a>") out))
+    (ok (signals (decode bad) 'xml-encoding-error))))
