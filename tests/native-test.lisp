@@ -299,15 +299,20 @@ quadratic reader took tens of seconds."
 (deftest encoding-reference-parity
   (xml-backend-native:use-native-backend)
   (let ((cases (read-encoding-fixture))
-        (agree (list 0 0 0)))
+        (agree (list 0 0 0))
+        (run 0))
     (dolist (case cases)
       (destructuring-bind (name octets expected &rest references) case
-        (let ((got (%root-text-or-error (coerce octets '(vector (unsigned-byte 8))))))
-          (ok (equal expected got) (format nil "~A: ~S, got ~S" name expected got))
-          (loop for ref in references for i from 0
-                when (equal ref got) do (incf (nth i agree))))))
+        ;; char-code-limit #x10000 (ABCL): non-BMP text cannot be compared
+        ;; (encoding-protocol#37).
+        (unless (and (< char-code-limit #x110000) (search "astral" name))
+          (incf run)
+          (let ((got (%root-text-or-error (coerce octets '(vector (unsigned-byte 8))))))
+            (ok (equal expected got) (format nil "~A: ~S, got ~S" name expected got))
+            (loop for ref in references for i from 0
+                  when (equal ref got) do (incf (nth i agree)))))))
     (format t "~&;; encoding parity (~D cases): expat ~D, libxml2 ~D, JDK ~D agree~%"
-            (length cases) (first agree) (second agree) (third agree))))
+            run (first agree) (second agree) (third agree))))
 
 (defun %utf-16le (string &key (bom t))
   (coerce (append (and bom (list #xFF #xFE))
