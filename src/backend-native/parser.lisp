@@ -13,27 +13,55 @@
    (max-depth :initarg :max-depth :accessor %max-depth :initform nil)
    (max-string-length :initarg :max-string-length :accessor %max-string-length :initform nil)
    (stack :initform nil :accessor %stack)
+   ;; Namespaces: prefix (:default for none) -> URIs in scope, innermost
+   ;; first; and per open element the prefixes it bound, to undo them.
+   (ns-bindings :initform (make-hash-table :test #'equal) :accessor %ns-bindings)
    (ns-stack :initform nil :accessor %ns-stack)
    (phase :initform :prolog :accessor %phase)
+   (root-seen :initform nil :accessor %root-seen)
+   (doctype-seen :initform nil :accessor %doctype-seen)
    (pending :initform nil :accessor %pending)
    (emitted-start-doc :initform nil :accessor %emitted-start-doc)))
 
 (defun %init-ns (parser)
-  (setf (%ns-stack parser) (list `(("xml" . ,*xml-ns*) ("xmlns" . ,*xmlns-ns*)))))
+  (let ((bindings (%ns-bindings parser)))
+    (clrhash bindings)
+    (setf (gethash (%ns-key "xml") bindings) (list *xml-ns*)
+          (gethash (%ns-key "xmlns") bindings) (list *xmlns-ns*)
+          (%ns-stack parser) nil)))
 
 (defun %fail (parser class message)
   (error class :message message :line (%line parser) :column (%column parser)))
 
+(defun %read-in (parser)
+  "The next character of the input, or :EOF. CR LF and a lone CR come back
+   as LF (XML 1.0 2.11). A character outside Char signals
+   XML-WELL-FORMED-ERROR (surrogates pass where strings are UTF-16)."
+  (let* ((in (%in parser))
+         (c (read-char in nil :eof)))
+    (cond
+      ((eq c :eof) c)
+      ((char= c #\Return)
+       (when (eql (peek-char nil in nil nil) #\Newline)
+         (read-char in))
+       #\Newline)
+      ((or (%xml-char-code-p (char-code c))
+           (and (<= char-code-limit #x10000) (<= #xD800 (char-code c) #xDFFF)))
+       c)
+      (t
+       (%fail parser 'xml-well-formed-error
+              (format nil "U+~4,'0X is not an XML character" (char-code c)))))))
+
 (defun %peek (parser)
   (or (car (%buf parser))
-      (let ((c (read-char (%in parser) nil :eof)))
+      (let ((c (%read-in parser)))
         (push c (%buf parser))
         c)))
 
 (defun %next (parser)
   (let ((c (if (%buf parser)
                (pop (%buf parser))
-               (read-char (%in parser) nil :eof))))
+               (%read-in parser))))
     (unless (eq c :eof)
       (if (char= c #\Newline)
           (progn (incf (%line parser)) (setf (%column parser) 0))
@@ -54,10 +82,10 @@
   (loop while (%whitespace-p (%peek parser)) do (%next parser)))
 
 (defun %name-start-p (c)
-  (and (characterp c) (or (alpha-char-p c) (char= c #\_) (char= c #\:))))
+  (and (characterp c) (xml-name-start-char-p c)))
 
 (defun %name-char-p (c)
-  (and (characterp c) (or (alphanumericp c) (find c "._-:"))))
+  (and (characterp c) (xml-name-char-p c)))
 
 (defun %check-len (parser n)
   (let ((max (%max-string-length parser)))
@@ -94,7 +122,9 @@
           do (%acc-push parser acc (%next parser)))
     (%acc-string acc)))
 
-(defun %read-quoted (parser)
+(defun %read-quoted (parser &key attribute)
+  "A quoted literal. With ATTRIBUTE, an attribute value: entity references
+   are expanded and < signals (XML 1.0 production [10])."
   (let ((q (%next parser)))
     (unless (or (eql q #\") (eql q #\'))
       (%fail parser 'xml-well-formed-error "expected quoted value"))
@@ -105,9 +135,12 @@
                (when (char= c q)
                  (%next parser)
                  (return))
-               (if (char= c #\&)
-                   (%acc-append parser acc (%read-entity parser))
-                   (%acc-push parser acc (%next parser))))
+               (cond
+                 ((and attribute (char= c #\<))
+                  (%fail parser 'xml-well-formed-error "'<' in attribute value"))
+                 ((char= c #\&)
+                  (%acc-append parser acc (%read-entity parser)))
+                 (t (%acc-push parser acc (%next parser)))))
       (%acc-string acc))))
 
 (defun %xml-char-code-p (code)
@@ -199,35 +232,42 @@
           (unless (eql (%next parser) #\=)
             (%fail parser 'xml-well-formed-error "expected '=' in attribute"))
           (%skip-ws parser)
-          (push (cons name (%read-quoted parser)) acc))))))
+          (push (cons name (%read-quoted parser :attribute t)) acc))))))
+
+(defun %ns-key (prefix)
+  "Key of PREFIX (NIL: the default namespace) in the namespace bindings.
+   A one-element list, not the string: CCL 1.14's EQUAL hash of a string
+   is not mixed, so short keys such as p0 ... p63999 collide and 64000
+   bindings took ten times as long as 16000 (fixed on CCL master, not yet
+   released). A list key hashes well everywhere."
+  (if prefix (list prefix) :default))
 
 (defun %lookup-prefix (parser prefix)
-  (dolist (frame (%ns-stack parser))
-    (let ((pair (assoc prefix frame
-                       :test (lambda (a b)
-                               (cond ((null a) (null b))
-                                     ((null b) nil)
-                                     (t (string= a b)))))))
-      (when pair (return-from %lookup-prefix (cdr pair)))))
-  nil)
+  (first (gethash (%ns-key prefix) (%ns-bindings parser))))
 
 (defun %push-ns (parser attrs)
-  (let ((frame (copy-list (first (%ns-stack parser)))))
+  "Bind the namespaces ATTRS declare; the frame records them for %POP-NS.
+   Cost is linear in the declarations (xml-protocol#35)."
+  (let ((bindings (%ns-bindings parser))
+        (frame '()))
     (dolist (pair attrs)
-      (let ((name (car pair)) (uri (cdr pair)))
-        (cond
-          ((string= name "xmlns")
-           (setf frame (acons nil uri (remove nil frame :key #'car))))
-          ((and (> (length name) 6) (string= name "xmlns:" :end1 6))
-           (let ((p (subseq name 6)))
-             (setf frame (acons p uri (remove p frame :key #'car :test #'equal))))))))
+      (let* ((name (car pair))
+             (key (cond
+                    ((string= name "xmlns") :default)
+                    ((and (> (length name) 6) (string= name "xmlns:" :end1 6))
+                     (%ns-key (subseq name 6))))))
+        (when key
+          (push (cdr pair) (gethash key bindings))
+          (push key frame))))
     (push frame (%ns-stack parser))))
 
 (defun %pop-ns (parser)
-  (pop (%ns-stack parser)))
+  (let ((bindings (%ns-bindings parser)))
+    (dolist (key (pop (%ns-stack parser)))
+      (pop (gethash key bindings)))))
 
 (defun %resolve-name (parser qname &key attribute)
-  (multiple-value-bind (prefix local) (xml-protocol::split-qname qname)
+  (multiple-value-bind (prefix local) (split-qname qname)
     (let ((uri (cond
                  ((and prefix (string= prefix "xmlns")) *xmlns-ns*)
                  (prefix
@@ -297,47 +337,72 @@
                 (%unread-char parser c))
               (%acc-push parser acc (%next parser))))))))
 
+(defun %skip-dtd-literal (parser)
+  "At a quote in a DTD declaration: skip the literal it starts, as a unit."
+  (let ((q (%next parser)))
+    (loop for c = (%next parser)
+          do (cond
+               ((eq c :eof)
+                (%fail parser 'xml-well-formed-error "unterminated literal in DTD"))
+               ((char= c q) (return))))))
+
+(defun %skip-markup-decl (parser)
+  "Inside a markup declaration of the DTD: up to its >, quoted literals
+   skipped as units."
+  (loop for c = (%peek parser)
+        do (cond
+             ((eq c :eof)
+              (%fail parser 'xml-well-formed-error "unterminated declaration in DTD"))
+             ((or (char= c #\") (char= c #\')) (%skip-dtd-literal parser))
+             ((char= c #\>) (%next parser) (return))
+             (t (%next parser)))))
+
 (defun %scan-internal-dtd (parser)
+  "After [: the internal subset up to ], read construct by construct
+   (xml-protocol#32): comments to -->, PIs to ?>, declarations to > with
+   quoted literals as units, parameter-entity references, white space.
+   Quotes mean nothing outside a declaration; anything else signals."
   (loop
-    (when (%eof-p parser)
-      (%fail parser 'xml-well-formed-error "unterminated DTD"))
+    (%skip-ws parser)
     (let ((c (%peek parser)))
       (cond
-        ((char= c #\')
-         (%next parser)
-         (loop for x = (%next parser) until (or (eq x :eof) (char= x #\'))))
-        ((char= c #\")
-         (%next parser)
-         (loop for x = (%next parser) until (or (eq x :eof) (char= x #\"))))
-        ((char= c #\<)
-         (%next parser)
-         (when (loop for ch across "!ENTITY"
-                     always (eql (%peek parser) ch)
-                     do (%next parser))
-           (%skip-ws parser)
-           (when (eql (%peek parser) #\%)
-             (%next parser) (%skip-ws parser))
-           (when (%name-start-p (%peek parser))
-             (%read-name parser))
-           (%skip-ws parser)
-           (let ((ext (or (loop for ch across "SYSTEM"
-                                always (eql (%peek parser) ch)
-                                do (%next parser))
-                          (loop for ch across "PUBLIC"
-                                always (eql (%peek parser) ch)
-                                do (%next parser)))))
-             (when ext
-               (restart-case
-                   (%fail parser 'xml-entity-error "external entity declaration")
-                 (continue () :report "Skip the external entity" nil)))))
-         (loop for x = (%peek parser)
-               until (or (eq x :eof) (char= x #\>))
-               do (%next parser))
-         (when (eql (%peek parser) #\>) (%next parser)))
+        ((eq c :eof)
+         (%fail parser 'xml-well-formed-error "unterminated DTD"))
         ((char= c #\])
          (%next parser)
          (return))
-        (t (%next parser))))))
+        ((char= c #\%)
+         (%next parser)
+         (%read-name parser)
+         (unless (eql (%next parser) #\;)
+           (%fail parser 'xml-well-formed-error "unterminated parameter-entity reference")))
+        ((char= c #\<)
+         (%next parser)
+         (cond
+           ((%match parser "?")
+            (%read-pi-body parser))
+           ((%match parser "!")
+            (cond
+              ((%looking-at parser "--")
+               (%next parser) (%next parser)
+               (%read-comment parser))
+              ((%match parser "ENTITY")
+               (%skip-ws parser)
+               (when (eql (%peek parser) #\%)
+                 (%next parser) (%skip-ws parser))
+               (when (%name-start-p (%peek parser))
+                 (%read-name parser))
+               (%skip-ws parser)
+               (when (or (%match parser "SYSTEM") (%match parser "PUBLIC"))
+                 (restart-case
+                     (%fail parser 'xml-entity-error "external entity declaration")
+                   (continue () :report "Skip the external entity" nil)))
+               (%skip-markup-decl parser))
+              (t (%skip-markup-decl parser))))
+           (t (%fail parser 'xml-well-formed-error "malformed markup in DTD"))))
+        (t
+         (%fail parser 'xml-well-formed-error
+                (format nil "unexpected ~S in DTD" c)))))))
 
 (defun %read-doctype (parser)
   ;; caller consumed "<!"
@@ -380,6 +445,23 @@
     (%skip-ws parser)
     (make-instance 'xml-pi :target target :data (%read-until parser "?>"))))
 
+(defun %version-num-p (version)
+  "VersionNum of XML 1.0 (production [26]): 1. and digits."
+  (and (stringp version)
+       (> (length version) 2)
+       (string= "1." version :end2 2)
+       (every #'digit-char-p (subseq version 2))))
+
+(defun %enc-name-p (name)
+  "EncName of XML 1.0 (production [81])."
+  (and (stringp name)
+       (plusp (length name))
+       (let ((c (char name 0))) (or (char<= #\a c #\z) (char<= #\A c #\Z)))
+       (every (lambda (c)
+                (or (char<= #\a c #\z) (char<= #\A c #\Z) (char<= #\0 c #\9)
+                    (find c "._-")))
+              name)))
+
 (defun %read-xmldecl (parser)
   ;; at "<?xml" already consumed "<?" and name xml? handled in dispatch
   (let ((attrs (%read-attrs parser))
@@ -388,18 +470,31 @@
     (unless (and (eql (%next parser) #\?) (eql (%next parser) #\>))
       (%fail parser 'xml-well-formed-error "unterminated XML declaration"))
     (dolist (pair attrs)
-      (cond
-        ((string-equal (car pair) "version") (setf version (cdr pair)))
-        ((string-equal (car pair) "encoding") (setf encoding (cdr pair)))
-        ((string-equal (car pair) "standalone")
-         (setf standalone (string-equal (cdr pair) "yes")))))
+      (let ((value (cdr pair)))
+        (cond
+          ((string= (car pair) "version")
+           (unless (%version-num-p value)
+             (%fail parser 'xml-well-formed-error
+                    (format nil "bad version ~S in XML declaration" value)))
+           (setf version value))
+          ((string= (car pair) "encoding")
+           (unless (%enc-name-p value)
+             (%fail parser 'xml-well-formed-error
+                    (format nil "bad encoding name ~S in XML declaration" value)))
+           (setf encoding value))
+          ((string= (car pair) "standalone")
+           (unless (member value '("yes" "no") :test #'string=)
+             (%fail parser 'xml-well-formed-error
+                    (format nil "bad standalone ~S in XML declaration" value)))
+           (setf standalone (string= value "yes"))))))
     (values version encoding standalone)))
 
 (defun %read-comment (parser)
   ;; caller consumed "<!--"
   (let ((data (%read-until parser "-->")))
-    (when (search "--" data)
-      (%fail parser 'xml-well-formed-error "comment must not contain '--'"))
+    (when (or (search "--" data)
+              (and (plusp (length data)) (char= #\- (char data (1- (length data))))))
+      (%fail parser 'xml-well-formed-error "comment must not contain '--' or end with '-'"))
     (make-instance 'xml-comment :data data)))
 
 (defun %read-cdata (parser)
@@ -470,7 +565,7 @@
 
 (defun %ensure-buf (parser n)
   (loop while (< (length (%buf parser)) n)
-        do (let ((c (read-char (%in parser) nil :eof)))
+        do (let ((c (%read-in parser)))
              (setf (%buf parser) (append (%buf parser) (list c)))
              (when (eq c :eof) (return)))))
 
@@ -527,8 +622,15 @@
             (%fail parser 'xml-well-formed-error "CDATA outside root"))
           (values :characters (%read-cdata parser)))
          ((%match parser "DOCTYPE")
-          (when (%stack parser)
-            (%fail parser 'xml-well-formed-error "DOCTYPE inside element"))
+          (progn
+            (cond
+              ((%stack parser)
+               (%fail parser 'xml-well-formed-error "DOCTYPE inside element"))
+              ((%root-seen parser)
+               (%fail parser 'xml-well-formed-error "DOCTYPE after the root element"))
+              ((%doctype-seen parser)
+               (%fail parser 'xml-well-formed-error "second DOCTYPE")))
+            (setf (%doctype-seen parser) t))
           ;; %read-doctype expects to read DOCTYPE itself — we already consumed it
           (%skip-ws parser)
           (let ((name (%read-name parser))
@@ -555,14 +657,17 @@
                                         :name name :public-id public :system-id system))))
          (t (%fail parser 'xml-well-formed-error "malformed '<!' markup"))))
       (t
-       (multiple-value-bind (el empty) (%read-start-tag parser)
-         (when empty
-           (setf (%pending parser)
-                 (append (%pending parser)
-                         (list (cons :end-element
-                                     (let ((end (%read-end-tag-empty parser el)))
-                                       end))))))
-         (values :start-element el))))))
+       (progn
+         (when (null (%stack parser))
+           (when (%root-seen parser)
+             (%fail parser 'xml-well-formed-error "second root element"))
+           (setf (%root-seen parser) t))
+         (multiple-value-bind (el empty) (%read-start-tag parser)
+           (when empty
+             (setf (%pending parser)
+                   (append (%pending parser)
+                           (list (cons :end-element (%read-end-tag-empty parser el))))))
+           (values :start-element el)))))))
 
 (defun %read-end-tag-empty (parser el)
   (let ((top (pop (%stack parser))))
@@ -592,8 +697,11 @@
     (%skip-ws parser))
   (cond
     ((%eof-p parser)
-     (when (%stack parser)
-       (%fail parser 'xml-well-formed-error "unclosed element"))
+     (cond
+       ((%stack parser)
+        (%fail parser 'xml-well-formed-error "unclosed element"))
+       ((not (%root-seen parser))
+        (%fail parser 'xml-well-formed-error "no root element")))
      (setf (%phase parser) :done)
      (values :end-document nil))
     ((eql (%peek parser) #\<)

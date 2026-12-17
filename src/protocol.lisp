@@ -8,8 +8,9 @@
    MAX-DEPTH (NIL: *DEFAULT-MAX-DEPTH*) and MAX-STRING-LENGTH (NIL: none)
    bound the input; past them the backend signals XML-LIMIT-ERROR."))
 
-(defun encode (value &key stream (pretty t) (declaration t))
-  "Encode VALUE via *XML-BACKEND*. Returns a string unless STREAM is given."
+(defun encode (value &key stream pretty (declaration t))
+  "Encode VALUE via *XML-BACKEND*. Returns a string unless STREAM is given.
+   PRETTY indents elements that hold only elements; text is never changed."
   (unless *xml-backend*
     (error 'xml-encode-error :message "*xml-backend* is unbound — load xml-backend-native"))
   (backend-encode *xml-backend* value :stream stream :pretty pretty :declaration declaration))
@@ -23,9 +24,18 @@
   (backend-decode *xml-backend* source
                   :max-depth max-depth :max-string-length max-string-length))
 
-(defun encode-to-octets (value &key (pretty t) (declaration t))
+(defun encode-to-octets (value &key pretty (declaration t))
+  "VALUE as UTF-8 octets. The declaration names UTF-8, whatever encoding a
+   decoded document was read from; VALUE itself is not changed."
   (encoding-protocol:encode-to-octets
-   (encode value :pretty pretty :declaration declaration)
+   (encode (if (and (xml-document-p value)
+                    (not (equalp (xml-document-encoding value) "UTF-8")))
+               (make-xml-document :version (xml-document-version value)
+                                  :encoding "UTF-8"
+                                  :standalone (xml-document-standalone value)
+                                  :children (xml-document-children value))
+               value)
+           :pretty pretty :declaration declaration)
    :encoding :utf-8))
 
 (defun decode-octets (octets &key max-depth max-string-length)

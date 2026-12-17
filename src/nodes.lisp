@@ -206,8 +206,40 @@ namespace: only an unprefixed attribute. Case-sensitive."
                                (t (string= a b)))))))
     (and found (xml-namespace-uri found))))
 
+(defun xml-name-start-char-p (char)
+  "True when CHAR matches NameStartChar of XML 1.0 (production [4])."
+  (let ((code (char-code char)))
+    (or (<= #x61 code #x7A) (<= #x41 code #x5A) (= code #x5F) (= code #x3A)
+        (<= #xC0 code #xD6) (<= #xD8 code #xF6) (<= #xF8 code #x2FF)
+        (<= #x370 code #x37D) (<= #x37F code #x1FFF) (<= #x200C code #x200D)
+        (<= #x2070 code #x218F) (<= #x2C00 code #x2FEF) (<= #x3001 code #xD7FF)
+        (<= #xF900 code #xFDCF) (<= #xFDF0 code #xFFFD) (<= #x10000 code #xEFFFF))))
+
+(defun xml-name-char-p (char)
+  "True when CHAR matches NameChar of XML 1.0 (production [4a])."
+  (let ((code (char-code char)))
+    (or (xml-name-start-char-p char)
+        (<= #x30 code #x39) (= code #x2D) (= code #x2E) (= code #xB7)
+        (<= #x300 code #x36F) (<= #x203F code #x2040))))
+
+(defun xml-name-p (string)
+  "True when STRING matches Name of XML 1.0 (production [5])."
+  (and (stringp string)
+       (plusp (length string))
+       (xml-name-start-char-p (char string 0))
+       (every #'xml-name-char-p string)))
+
+(defun %check-name (name what)
+  "NAME, or XML-ENCODE-ERROR when it is not an XML Name."
+  (unless (xml-name-p name)
+    (error 'xml-encode-error
+           :message (format nil "~A ~S is not an XML name" what name)))
+  name)
+
 (defun make-xml-element (name &optional attrs &rest children)
-  "NAME is a qname string. ATTRS is an alist or list of xml-attribute."
+  "NAME is a qname string. ATTRS is an alist or list of xml-attribute.
+   A NAME or attribute name that is not an XML Name signals XML-ENCODE-ERROR."
+  (%check-name name "element name")
   (multiple-value-bind (prefix local) (split-qname name)
     (let* ((attr-objs (mapcar #'%coerce-attr (remove nil attrs)))
            (decls (%ns-from-attrs attr-objs))
@@ -219,6 +251,8 @@ namespace: only an unprefixed attribute. Case-sensitive."
                                    ((xml-node-p c) c)
                                    ((stringp c) (make-instance 'xml-text :data c))
                                    (t c)))))
+      (dolist (a attr-objs)
+        (%check-name (xml-qname a) "attribute name"))
       (make-instance 'xml-element
                      :prefix prefix
                      :local-name local
