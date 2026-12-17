@@ -427,16 +427,27 @@ quadratic reader took tens of seconds."
 
 (deftest-parametrize namespace-declarations-linear
     ((declarations children)
-     (64000 0)
-     (4000 40000))
-  "xml-protocol#35: namespace declarations cost linear time; the old copy
-   per element took about 10 s for 64000 declarations."
+     (16000 0)
+     (1000 10000))
+  "xml-protocol#35: namespace declarations cost linear time. Four times the
+   input must take well under 16 times as long (best of 3 runs each). The
+   old copy per element was quadratic: 64000 declarations took about 10 s
+   on SBCL, 16 times the time of 16000."
   (xml-backend-native:use-native-backend)
-  (let ((xml (%ns-doc declarations children)))
-    (multiple-value-bind (doc seconds) (%seconds (lambda () (decode xml)))
-      (ok (< seconds 2) (format nil "~D declarations, ~D children: ~,2F s"
-                                declarations children seconds))
-      (ok (= declarations (length (xml-element-namespace-decls (document-root-element doc))))))))
+  (let ((small (%ns-doc declarations children))
+        (large (%ns-doc (* 4 declarations) (* 4 children))))
+    (flet ((best (xml)
+             (loop repeat 3
+                   minimize (nth-value 1 (%seconds (lambda () (decode xml)))))))
+      (decode small)                    ; warm up
+      (let ((t-small (best small))
+            (t-large (best large)))
+        (ok (= (* 4 declarations)
+               (length (xml-element-namespace-decls
+                        (document-root-element (decode large))))))
+        (ok (< t-large (* 10 (max t-small 1/50)))
+            (format nil "~D declarations, ~D children: ~,3F s; x4: ~,3F s"
+                    declarations children t-small t-large))))))
 
 (deftest namespace-scoping-kept
   "xml-protocol#35: inner declarations shadow outer ones and end with their element."
