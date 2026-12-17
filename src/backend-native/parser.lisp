@@ -26,8 +26,8 @@
 (defun %init-ns (parser)
   (let ((bindings (%ns-bindings parser)))
     (clrhash bindings)
-    (setf (gethash "xml" bindings) (list *xml-ns*)
-          (gethash "xmlns" bindings) (list *xmlns-ns*)
+    (setf (gethash (%ns-key "xml") bindings) (list *xml-ns*)
+          (gethash (%ns-key "xmlns") bindings) (list *xmlns-ns*)
           (%ns-stack parser) nil)))
 
 (defun %fail (parser class message)
@@ -234,8 +234,16 @@
           (%skip-ws parser)
           (push (cons name (%read-quoted parser :attribute t)) acc))))))
 
+(defun %ns-key (prefix)
+  "Key of PREFIX (NIL: the default namespace) in the namespace bindings.
+   A one-element list, not the string: CCL 1.14's EQUAL hash of a string
+   is not mixed, so short keys such as p0 ... p63999 collide and 64000
+   bindings took ten times as long as 16000 (fixed on CCL master, not yet
+   released). A list key hashes well everywhere."
+  (if prefix (list prefix) :default))
+
 (defun %lookup-prefix (parser prefix)
-  (first (gethash (or prefix :default) (%ns-bindings parser))))
+  (first (gethash (%ns-key prefix) (%ns-bindings parser))))
 
 (defun %push-ns (parser attrs)
   "Bind the namespaces ATTRS declare; the frame records them for %POP-NS.
@@ -247,7 +255,7 @@
              (key (cond
                     ((string= name "xmlns") :default)
                     ((and (> (length name) 6) (string= name "xmlns:" :end1 6))
-                     (subseq name 6)))))
+                     (%ns-key (subseq name 6))))))
         (when key
           (push (cdr pair) (gethash key bindings))
           (push key frame))))
