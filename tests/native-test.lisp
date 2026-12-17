@@ -370,3 +370,85 @@ quadratic reader took tens of seconds."
                               :if-exists :supersede)
       (write-sequence (%utf-16le "<?xml version=\"1.0\" encoding=\"UTF-16\"?><a>é€</a>") out))
     (ok (string= "é€" (xml-element-text (document-root-element (decode path)))))))
+
+(deftest-parametrize internal-subset-scanned-by-construct
+    ((xml text)
+     ("<!DOCTYPE a [<!-- a > b ' c --> ]><a>ok</a>" "ok")
+     ("<!DOCTYPE a [<!ENTITY e 'x>y'> <?p '?> <!-- \" --> %pe; ]><a>ok</a>" "ok")
+     ("<!DOCTYPE a [<!ATTLIST a b CDATA \"]>\"> ]><a>ok</a>" "ok"))
+  "xml-protocol#32: comments, PIs and quoted literals in the internal
+   subset are read as units."
+  (xml-backend-native:use-native-backend)
+  (ok (string= text (xml-element-text (document-root-element (decode xml))))))
+
+(deftest internal-subset-never-shows-another-root
+  "xml-protocol#32: a > inside an entity value does not unbalance the quotes."
+  (xml-backend-native:use-native-backend)
+  (let ((result (handler-case
+                    (xml-element-text
+                     (document-root-element
+                      (decode "<!DOCTYPE a [<!ENTITY e \"x>y\"> ]><a>real</a><!-- \" ]><a>evil</a>")))
+                  (xml-error () :error))))
+    (ok (member result '("real" :error) :test #'equal) (format nil "got ~S" result)))
+  (ok (signals (decode "<!DOCTYPE a [ junk ]><a/>") 'xml-well-formed-error)))
+
+(deftest-parametrize not-well-formed-signals
+    ((label xml)
+     (:two-roots "<a/><b/>")
+     (:empty "")
+     (:blank "  ")
+     (:comment-only "<!--c-->")
+     (:doctype-after-root "<a/><!DOCTYPE a>")
+     (:two-doctypes "<!DOCTYPE a><!DOCTYPE a><a/>")
+     (:control-in-text (format nil "<a>x~Cy</a>" (code-char 1)))
+     (:nul-in-text (format nil "<a>x~Cy</a>" (code-char 0)))
+     (:control-in-attribute (format nil "<a b='~C'/>" (code-char 1)))
+     (:control-in-comment (format nil "<!--~C--><a/>" (code-char 1)))
+     (:lt-in-attribute "<a b='<'/>")
+     (:comment-ends-dash "<a><!-- x ---></a>"))
+  "xml-protocol#33"
+  (xml-backend-native:use-native-backend)
+  (ok (signals (decode xml) 'xml-well-formed-error) (format nil "~A signals" label)))
+
+(deftest line-ends-normalised
+  "xml-protocol#33: CR LF and lone CR become LF (XML 1.0 2.11); &#xD; stays."
+  (xml-backend-native:use-native-backend)
+  (let ((root (document-root-element
+               (decode (format nil "<a>x~C~Cy~Cz&#xD;</a>" #\Return #\Newline #\Return)))))
+    (ok (equal '(120 10 121 10 122 13) (map 'list #'char-code (xml-element-text root))))))
+
+(defun %ns-doc (declarations children)
+  (with-output-to-string (s)
+    (write-string "<a" s)
+    (dotimes (i declarations) (format s " xmlns:p~D='u'" i))
+    (write-string ">" s)
+    (dotimes (i children) (write-string "<b/>" s))
+    (write-string "</a>" s)))
+
+(deftest-parametrize namespace-declarations-linear
+    ((declarations children)
+     (64000 0)
+     (4000 40000))
+  "xml-protocol#35: namespace declarations cost linear time; the old copy
+   per element took about 10 s for 64000 declarations."
+  (xml-backend-native:use-native-backend)
+  (let ((xml (%ns-doc declarations children)))
+    (multiple-value-bind (doc seconds) (%seconds (lambda () (decode xml)))
+      (ok (< seconds 2) (format nil "~D declarations, ~D children: ~,2F s"
+                                declarations children seconds))
+      (ok (= declarations (length (xml-element-namespace-decls (document-root-element doc))))))))
+
+(deftest namespace-scoping-kept
+  "xml-protocol#35: inner declarations shadow outer ones and end with their element."
+  (xml-backend-native:use-native-backend)
+  (let* ((root (document-root-element
+                (decode "<p:a xmlns:p='u1' xmlns='d1'><p:b xmlns:p='u2'><c/></p:b><p:d/><e xmlns=''/></p:a>")))
+         (b (first (xml-element-children root)))
+         (c (first (xml-element-children b)))
+         (d (second (xml-element-children root)))
+         (e (third (xml-element-children root))))
+    (ok (equal "u1" (xml-element-namespace-uri root)))
+    (ok (equal "u2" (xml-element-namespace-uri b)))
+    (ok (equal "d1" (xml-element-namespace-uri c)))
+    (ok (equal "u1" (xml-element-namespace-uri d)))
+    (ok (member (xml-element-namespace-uri e) '(nil "") :test #'equal))))

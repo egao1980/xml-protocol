@@ -119,6 +119,10 @@
            #:xml-attr-ns
            #:*default-max-depth*
            #:xml-encoding-error
-           #:xml-encoding-error-offset))
+           #:xml-encoding-error-offset
+           #:xml-name-p
+           #:xml-name-start-char-p
+           #:xml-name-char-p
+           #:split-qname))
 
 (in-package #:xml-protocol)

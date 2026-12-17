@@ -4,8 +4,8 @@ CLOS **XML Infoset** + pull events + streaming writer for [cl-stack](https://git
 
 | System | Role | OCI |
 |--------|------|-----|
-| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.6.1** |
-| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.4.0** |
+| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.7.0** |
+| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.5.0** |
 
 Tested on SBCL, CCL, ECL and ABCL (CI legs). On ABCL (`char-code-limit` #x10000) a character reference past #xFFFF decodes to its UTF-16 surrogate pair.
 
@@ -27,6 +27,16 @@ XSD lives in [`schema-protocol-xsd`](https://github.com/egao1980/schema-protocol
 - `decode` takes `:max-depth` and `:max-string-length`; so does `serdes:make-event-parser`. Past either: `xml-limit-error`.
 - Depth defaults to `*default-max-depth*` (512). Deep nesting is an `xml-limit-error`, never control-stack exhaustion. Bind it to `nil` to lift the limit. (0.5.0)
 - Strings read in linear time: a 1 MB text node or attribute value parses in milliseconds. (backend 0.1.4)
+- Namespace declarations cost linear time: 64000 `xmlns:p` on one element parse in about 0.1 s. (backend 0.5.0)
+
+## Well-formedness (backend 0.5.0)
+
+- One root element; a DOCTYPE only before it, at most once; no root (empty or blank input) is an error.
+- Every character read must be an XML 1.0 `Char`; `<` in an attribute value and a comment ending in `-` signal.
+- CR LF and a lone CR become LF (XML 1.0 §2.11). `&#xD;` stays CR.
+- The internal DTD subset is read construct by construct: comments, PIs and quoted literals as units.
+- The XML declaration's `version` (`1.` digits), `encoding` (EncName) and `standalone` (`yes` / `no`) are checked.
+- All of these signal `xml-well-formed-error`.
 
 ## Input encoding
 
@@ -41,6 +51,12 @@ XSD lives in [`schema-protocol-xsd`](https://github.com/egao1980/schema-protocol
 - `xml-attr-ns el uri local` matches `{uri}local` whatever the prefix; `uri` nil = no namespace. The `xml` prefix is always bound.
 - `xml-escape` writes CR as `&#xD;`, and with `:attr t` TAB / LF as `&#x9;` / `&#xA;`, so they survive a reparse.
 - A character outside XML 1.0 `Char` (C0 controls, `U+FFFE`, `U+FFFF`) signals `xml-illegal-character-error` (< `xml-encode-error`). Restarts: `continue` drops it, `use-value` writes a replacement. The native writer goes through `xml-escape`.
+
+## Writing (0.7.0, backend 0.5.0)
+
+- `encode`, `encode-to-octets` and the serdes `:xml` backend write compact output by default (`:pretty nil`). `:pretty t` indents only elements that hold only elements: text is never changed, and round trips are stable.
+- Nothing is written that could break out of its construct. Element / attribute names, PI targets and the DOCTYPE name must be XML names (`xml-name-p`); `make-xml-element` checks too. A comment with `--` or a trailing `-`, PI data with `?>`, a public id outside PubidChar, a system id with both quotes, a bad version or encoding name: all `xml-encode-error`. `]]>` in CDATA is split over two sections.
+- `encode-to-octets` writes UTF-8 and says so in the declaration, whatever encoding a decoded document was read from.
 
 ## XPath 1.0
 
