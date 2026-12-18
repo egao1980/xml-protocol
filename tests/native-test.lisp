@@ -52,6 +52,15 @@
   (xml-backend-native:use-native-backend)
   (ok (signals (decode "<a></b>") 'xml-well-formed-error)))
 
+(deftest selective-external-subset-handler
+  (xml-backend-native:use-native-backend)
+  (dolist (input '("<!DOCTYPE r SYSTEM 'r.dtd'><r>&bad;</r>"
+                   "<!DOCTYPE r [<!ENTITY foo SYSTEM 'x.txt'>]><r/>"))
+    (ok (signals (handler-bind ((xml-external-dtd-refused #'continue))
+                   (decode input))
+                 'xml-entity-error)
+        input)))
+
 (deftest unknown-entity
   (xml-backend-native:use-native-backend)
   (ok (signals (decode "<a>&foo;</a>") 'xml-entity-error)))
@@ -115,6 +124,17 @@
 (deftest external-dtd
   (xml-backend-native:use-native-backend)
   (ok (signals (decode "<!DOCTYPE r SYSTEM \"x.dtd\"><r/>") 'xml-entity-error)))
+
+(deftest external-subset-refusal
+  (xml-backend-native:use-native-backend)
+  (ok (signals (decode "<!DOCTYPE r SYSTEM 'r.dtd'><r/>")
+               'xml-external-dtd-refused))
+  (let* ((doc (handler-bind ((xml-external-dtd-refused #'continue))
+                (decode "<!DOCTYPE r PUBLIC 'pub' 'r.dtd'><r/>")))
+         (dtd (find-if #'xml-doctype-p (xml-document-children doc))))
+    (ok (document-root-element doc))
+    (ok (equal "pub" (xml-doctype-public-id dtd)))
+    (ok (equal "r.dtd" (xml-doctype-system-id dtd)))))
 
 (deftest depth-limit
   (xml-backend-native:use-native-backend)
