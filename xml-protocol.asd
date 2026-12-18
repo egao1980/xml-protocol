@@ -1,9 +1,9 @@
 (defsystem "xml-protocol"
-  :version "0.8.0"
+  :version "0.8.1"
   :description "CLOS XML Infoset + pull events + writer + XPath 1.0; implements serdes-protocol :xml"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "encoding-protocol" "0.11.1") "serdes-protocol")
+  :depends-on ((:version "encoding-protocol" "0.11.1") "serdes-protocol" (:version "float-features" "1.1.0.1"))
   :properties (:cl-repo (:ci (:with ("xml-backend-native"))))
   :serial t
   :pathname "src"
