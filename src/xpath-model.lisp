@@ -11,43 +11,21 @@
 
 (defmacro %with-xpath-floats (&body body)
   "IEEE semantics: Infinity / NaN instead of float traps."
-  #+sbcl `(sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact)
-            ,@body)
-  ;; ECL: no with-float-traps-masked; save the trap bits, disable all, restore.
-  #+ecl (let ((bits (gensym "BITS")))
-          `(let ((,bits (ext:trap-fpe 'cl:last t)))
-             (unwind-protect (progn (ext:trap-fpe t nil) ,@body)
-               (ext:trap-fpe ,bits t))))
-  ;; CCL: traps on x86-64 (arm64 has none); save the FPU mode, mask, restore.
-  #+ccl (let ((mode (gensym "MODE")))
-          `(let ((,mode (ccl:get-fpu-mode)))
-             (unwind-protect
-                  (progn (ccl:set-fpu-mode :overflow nil :invalid nil
-                                           :division-by-zero nil :inexact nil)
-                         ,@body)
-               (apply #'ccl:set-fpu-mode ,mode))))
-  ;; ABCL: JVM doubles never trap.
-  #-(or sbcl ecl ccl) `(progn ,@body))
+  `(float-features:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact)
+     ,@body))
 
-;;; Named infinities: ECL's compiler folds (/ 1d0 0d0) at compile time and the
-;;; trap aborts COMPILE-FILE. CCL and ABCL name them too.
-(defvar +xp-inf+ #+sbcl sb-ext:double-float-positive-infinity
-  #+(or ecl abcl) ext:double-float-positive-infinity
-  #+ccl ccl::double-float-positive-infinity
-  #-(or sbcl ecl abcl ccl) (%with-xpath-floats (/ 1d0 0d0)))
-(defvar +xp-ninf+ #+sbcl sb-ext:double-float-negative-infinity
-  #+(or ecl abcl) ext:double-float-negative-infinity
-  #+ccl ccl::double-float-negative-infinity
-  #-(or sbcl ecl abcl ccl) (%with-xpath-floats (/ -1d0 0d0)))
+;;; Named infinities, not (/ 1d0 0d0): ECL's compiler folds that at compile
+;;; time, and the trap aborts COMPILE-FILE.
+(defvar +xp-inf+ float-features:double-float-positive-infinity)
+(defvar +xp-ninf+ float-features:double-float-negative-infinity)
 (defvar +xp-nan+ (%with-xpath-floats (- +xp-inf+ +xp-inf+)))
 
 (declaim (inline %nan-p %inf-p))
-;;; CCL x86-64 compares NaN wrong ((= nan nan) => T, (< nan 1) => T): test bits.
+;;; float-features tests the bits: CCL x86-64 compares NaN wrong
+;;; ((= nan nan) => T, (< nan 1) => T).
 (defun %nan-p (x)
-  #+ccl (and (floatp x) (ccl::nan-or-infinity-p x)
-             (not (eql x +xp-inf+)) (not (eql x +xp-ninf+)))
-  #-ccl (/= x x))
-(defun %inf-p (x) (and (not (%nan-p x)) (> (abs x) most-positive-double-float)))
+  (and (floatp x) (float-features:float-nan-p x)))
+(defun %inf-p (x) (and (floatp x) (float-features:float-infinity-p x)))
 
 (defstruct (xpath-index (:conc-name %ix-))
   (root nil)

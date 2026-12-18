@@ -1,5 +1,5 @@
 (defsystem "xml-backend-native"
-  :version "0.8.0"
+  :version "0.8.1"
   :description "xml-protocol backend — first-party well-formed XML 1.0 pull + sink"
   :author "Nikolai Matiushev"
   :license "MIT"
