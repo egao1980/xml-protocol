@@ -426,7 +426,7 @@
          (%skip-ws parser) (setf system (%read-quoted parser)))))
     (when system
       (restart-case
-          (%fail parser 'xml-entity-error "external DTD subset is not fetched")
+          (%fail parser 'xml-external-dtd-refused "external DTD subset is not fetched")
         (continue () :report "Record identifiers and continue" nil)))
     (%skip-ws parser)
     (when (eql (%peek parser) #\[)
@@ -644,7 +644,7 @@
                (%skip-ws parser) (setf system (%read-quoted parser))))
             (when system
               (restart-case
-                  (%fail parser 'xml-entity-error "external DTD subset is not fetched")
+                  (%fail parser 'xml-external-dtd-refused "external DTD subset is not fetched")
                 (continue () :report "Record identifiers and continue" nil)))
             (%skip-ws parser)
             (when (eql (%peek parser) #\[)
