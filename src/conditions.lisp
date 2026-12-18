@@ -25,6 +25,8 @@ Restarts: CONTINUE drops it; USE-VALUE writes a replacement string or character.
 (define-condition xml-well-formed-error (xml-parse-error) ())
 (define-condition xml-namespace-error (xml-parse-error) ())
 (define-condition xml-entity-error (xml-parse-error) ())
+
+(define-condition xml-external-dtd-refused (xml-entity-error) ())
 (define-condition xml-limit-error (xml-parse-error) ())
 
 (define-condition xml-encoding-error (xml-parse-error)

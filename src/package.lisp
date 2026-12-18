@@ -7,6 +7,7 @@
            #:xml-well-formed-error
            #:xml-namespace-error
            #:xml-entity-error
+           #:xml-external-dtd-refused
            #:xml-limit-error
            #:xml-error-message
            #:xml-error-line

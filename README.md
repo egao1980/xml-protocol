@@ -4,8 +4,8 @@ CLOS **XML Infoset** + pull events + streaming writer for [cl-stack](https://git
 
 | System | Role | OCI |
 |--------|------|-----|
-| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.7.0** |
-| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.5.0** |
+| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.8.0** |
+| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.8.0** |
 
 Tested on SBCL, CCL, ECL and ABCL (CI legs). On ABCL (`char-code-limit` #x10000) a character reference past #xFFFF decodes to its UTF-16 surrogate pair.
 
@@ -37,6 +37,24 @@ XSD lives in [`schema-protocol-xsd`](https://github.com/egao1980/schema-protocol
 - The internal DTD subset is read construct by construct: comments, PIs and quoted literals as units.
 - The XML declaration's `version` (`1.` digits), `encoding` (EncName) and `standalone` (`yes` / `no`) are checked.
 - All of these signal `xml-well-formed-error`.
+
+## External DTD subsets (0.8.0)
+
+The native parser never fetches an external DTD subset. A `SYSTEM` or
+`PUBLIC` doctype signals `xml-protocol:xml-external-dtd-refused`, a subclass
+of `xml-entity-error`. Invoke `continue` to keep the doctype and its
+identifiers and resume parsing.
+
+```lisp
+(asdf:load-system "xml-backend-native")
+(xml-backend-native:use-native-backend)
+
+(handler-bind ((xml-protocol:xml-external-dtd-refused #'continue))
+  (xml-protocol:decode "<!DOCTYPE r PUBLIC 'pub' 'r.dtd'><r/>"))
+```
+
+Unknown entity references and external entity declarations still signal
+`xml-entity-error` and bypass this handler.
 
 ## Input encoding
 
