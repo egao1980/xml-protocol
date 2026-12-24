@@ -20,7 +20,7 @@
   :in-order-to ((test-op (test-op "xml-protocol/tests"))))
 
 (defsystem "xml-protocol/tests"
-  :depends-on ("xml-protocol" "xml-backend-native" "encoding-protocol" "serdes-protocol" "rove")
+  :depends-on ("xml-protocol" "xml-backend-native" "encoding-protocol" "serdes-protocol" (:version "rove" "0.15.1") (:version "rove-fixtures" "0.1.2"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
