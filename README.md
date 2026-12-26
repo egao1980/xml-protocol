@@ -4,8 +4,8 @@ CLOS **XML Infoset** + pull events + streaming writer for [cl-stack](https://git
 
 | System | Role | OCI |
 |--------|------|-----|
-| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.8.0** |
-| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.8.0** |
+| `xml-protocol` (`stack-xml`) | Nodes, events, `encode` / `decode`, writer GFs, `xml-escape`, XPath 1.0 | **0.9.0** |
+| `xml-backend-native` | Default — well-formed XML 1.0 + Namespaces | **0.9.0** |
 
 Tested on SBCL, CCL, ECL and ABCL (CI legs). On ABCL (`char-code-limit` #x10000) a character reference past #xFFFF decodes to its UTF-16 surrogate pair.
 
@@ -74,6 +74,16 @@ Unknown entity references and external entity declarations still signal
 
 - `encode`, `encode-to-octets` and the serdes `:xml` backend write compact output by default (`:pretty nil`). `:pretty t` indents only elements that hold only elements: text is never changed, and round trips are stable.
 - Nothing is written that could break out of its construct. Element / attribute names, PI targets and the DOCTYPE name must be XML names (`xml-name-p`); `make-xml-element` checks too. A comment with `--` or a trailing `-`, PI data with `?>`, a public id outside PubidChar, a system id with both quotes, a bad version or encoding name: all `xml-encode-error`. `]]>` in CDATA is split over two sections.
+- `make-xml-doctype name &key public-id system-id` makes the DOCTYPE node of a document and checks its parts the same way; a public id needs a system id, as XML 1.0 asks. (0.9.0)
+
+  ```lisp
+  (xml-protocol:make-xml-document
+   :children (list (xml-protocol:make-xml-doctype
+                    "score-partwise"
+                    :public-id "-//Recordare//DTD MusicXML 4.0 Partwise//EN"
+                    :system-id "http://www.musicxml.org/dtds/partwise.dtd")
+                   (xml-protocol:make-xml-element "score-partwise")))
+  ```
 - `encode-to-octets` writes UTF-8 and says so in the declaration, whatever encoding a decoded document was read from.
 
 ## XPath 1.0

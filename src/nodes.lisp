@@ -271,6 +271,35 @@ namespace: only an unprefixed attribute. Case-sensitive."
                  :standalone standalone
                  :children children))
 
+(defun %pubid-char-p (char)
+  "True when CHAR matches PubidChar of XML 1.0 (production [13])."
+  (or (char<= #\a char #\z) (char<= #\A char #\Z) (char<= #\0 char #\9)
+      (find char " -'()+,./:=?;!*#@$_%")
+      (member (char-code char) '(#xA #xD))))
+
+(defun make-xml-doctype (name &key public-id system-id)
+  "A DOCTYPE node for the root element NAME: PUBLIC with PUBLIC-ID and SYSTEM-ID,
+SYSTEM with SYSTEM-ID alone, neither with none. What cannot be written signals
+XML-ENCODE-ERROR: a NAME that is no XML Name, a PUBLIC-ID with other characters
+than PubidChar or without a SYSTEM-ID, a SYSTEM-ID with both kinds of quotes or
+a character XML does not allow."
+  (check-type public-id (or null string))
+  (check-type system-id (or null string))
+  (%check-name name "DOCTYPE name")
+  (flet ((fail (control id)
+           (error 'xml-encode-error :message (format nil control id))))
+    (when public-id
+      (unless (every #'%pubid-char-p public-id)
+        (fail "public id ~S holds a character outside PubidChar" public-id))
+      (unless system-id
+        (fail "public id ~S needs a system id" public-id)))
+    (when system-id
+      (when (and (find #\" system-id) (find #\' system-id))
+        (fail "system id ~S holds both quote characters" system-id))
+      (unless (every #'xml-char-p system-id)
+        (fail "system id ~S holds a character XML does not allow" system-id))))
+  (make-instance 'xml-doctype :name name :public-id public-id :system-id system-id))
+
 ;;; --- escaping ---------------------------------------------------------------
 
 (defun xml-char-p (char)
