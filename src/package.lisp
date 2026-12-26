@@ -88,6 +88,7 @@
 
            #:make-xml-element
            #:make-xml-document
+           #:make-xml-doctype
            #:xml-qname
            #:xml-local-name
            #:xml-attr

@@ -1,5 +1,5 @@
 (defsystem "xml-protocol"
-  :version "0.8.1"
+  :version "0.9.0"
   :description "CLOS XML Infoset + pull events + writer + XPath 1.0; implements serdes-protocol :xml"
   :author "Nikolai Matiushev"
   :license "MIT"

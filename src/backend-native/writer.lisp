@@ -43,17 +43,9 @@
                (return)))
   (write-string "]]>" stream))
 
-(defun %pubid-char-p (c)
-  "PubidChar of XML 1.0 (production [13])."
-  (or (char<= #\a c #\z) (char<= #\A c #\Z) (char<= #\0 c #\9)
-      (find c " -'()+,./:=?;!*#@$_%")
-      (member (char-code c) '(#xA #xD))))
-
 (defun %write-system-literal (id stream)
-  "ID quoted with \" or, when it holds \", with '; both is XML-ENCODE-ERROR."
-  (let ((q (cond ((not (find #\" id)) #\")
-                 ((not (find #\' id)) #\')
-                 (t (%encode-fail "system id ~S holds both quote characters" id)))))
+  "ID quoted with \" or, when it holds \", with '."
+  (let ((q (if (find #\" id) #\' #\")))
     (write-char q stream)
     (write-string id stream)
     (write-char q stream)))
@@ -61,14 +53,12 @@
 (defun %write-doctype (node stream)
   (let ((public (xml-doctype-public-id node))
         (system (xml-doctype-system-id node)))
+    ;; The constructor holds the checks; NODE may come from MAKE-INSTANCE.
+    (make-xml-doctype (xml-doctype-name node) :public-id public :system-id system)
     (write-string "<!DOCTYPE " stream)
-    (write-string (%checked-name (xml-doctype-name node) "DOCTYPE name") stream)
+    (write-string (xml-doctype-name node) stream)
     (cond
       (public
-       (unless (every #'%pubid-char-p public)
-         (%encode-fail "public id ~S holds a character outside PubidChar" public))
-       (unless system
-         (%encode-fail "public id ~S needs a system id" public))
        (write-string " PUBLIC \"" stream)
        (write-string public stream)
        (write-string "\" " stream)

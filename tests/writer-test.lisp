@@ -166,6 +166,32 @@
     (ok (string= "x\"y" (xml-doctype-system-id (first (xml-document-children back)))))
     (ok (string= "a" (xml-local-name (document-root-element back))))))
 
+(deftest make-xml-doctype-writes
+  (flet ((text (&rest arguments)
+           (encode (make-xml-document :children (list (apply #'make-xml-doctype arguments)
+                                                      (make-xml-element "r"))))))
+    (ok (search "<!DOCTYPE score-partwise PUBLIC \"-//Recordare//DTD MusicXML 4.0 Partwise//EN\" \"http://www.musicxml.org/dtds/partwise.dtd\">"
+                (text "score-partwise" :public-id "-//Recordare//DTD MusicXML 4.0 Partwise//EN"
+                                       :system-id "http://www.musicxml.org/dtds/partwise.dtd")))
+    (ok (search "<!DOCTYPE r SYSTEM \"r.dtd\">" (text "r" :system-id "r.dtd")))
+    (ok (search "<!DOCTYPE html>" (text "html")))))
+
+(deftest-parametrize make-xml-doctype-refuses
+    ((name public-id system-id) :rows `(("a [<!ENTITY x 'y'>]" nil nil)
+                                        ("" nil nil)
+                                        ("a" "p\"><evil/>" "s")
+                                        ("a" "p" nil)
+                                        ("a" nil "x\"'><evil/>")
+                                        ("a" nil ,(format nil "s~C" (code-char 1))))
+     :ids '("markup in the name" "empty name" "public id" "public id alone" "both quotes" "control character"))
+  (ok (signals (make-xml-doctype name :public-id public-id :system-id system-id) 'xml-encode-error))
+  (ok (signals (encode (make-xml-document
+                        :children (list (make-instance 'xml-doctype :name name :public-id public-id
+                                                                    :system-id system-id)
+                                        (make-xml-element "a"))))
+               'xml-encode-error)
+      "the writer refuses the same of a node from make-instance"))
+
 (deftest-parametrize parser-checks-declaration
     ((xml)
      ("<?xml version='1.0\"?><evil><!-- '?><a/><!-- -->")
